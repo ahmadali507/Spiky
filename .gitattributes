@@ -1,0 +1,6 @@
+# Normalize line endings: LF in the repo and in working copies (Linux CI, Raspberry Pi).
+* text=auto eol=lf
+*.ps1 text eol=crlf
+*.docx binary
+*.npz binary
+*.pt binary
