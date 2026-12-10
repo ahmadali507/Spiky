@@ -1,8 +1,5 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.svg">
-    <img src="docs/assets/banner-light.svg" alt="Spiky: Spiking Mamba for streaming network intrusion detection" width="100%">
-  </picture>
+  <img src="docs/assets/banner.svg" alt="Spiky: Spiking Mamba for streaming network intrusion detection" width="100%">
 </p>
 
 <p align="center">
