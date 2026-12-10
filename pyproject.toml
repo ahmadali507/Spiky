@@ -49,7 +49,7 @@ ignore = ["E741", "UP042"]  # short math names (l, I) are fine in model code; st
 [tool.ruff.lint.per-file-ignores]
 "spiky/data/synthetic.py" = ["E501"]  # dense packet-builder tables read better on one line
 "tests/*" = ["E501"]
-"scripts/make_readme_figures.py" = ["E501"]  # SVG markup strings, one element per line
+"scripts/make_readme_figures.py" = ["E501"]  # SVG markup, one element per line
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
