@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="330" viewBox="0 0 1000 330" role="img">
+<defs>
+  <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+    <stop offset="0" stop-color="#111a33"/><stop offset="1" stop-color="#0b1020"/>
+  </linearGradient>
+  <linearGradient id="title" x1="0" y1="0" x2="1" y2="0">
+    <stop offset="0" stop-color="#22d3ee"/><stop offset="0.55" stop-color="#f472b6"/><stop offset="1" stop-color="#fbbf24"/>
+  </linearGradient>
+  <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+    <path d="M40 0H0V40" fill="none" stroke="#1e2a4a" stroke-width="1" opacity="0.55"/>
+  </pattern>
+  <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+    <feGaussianBlur stdDeviation="2.2" result="b"/>
+    <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+  </filter>
+  <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+    <path d="M0 0L10 5L0 10z" fill="#94a3b8"/>
+  </marker>
+  
+</defs>
+<rect width="1000" height="330" rx="18" fill="url(#bg)"/>
+<rect width="1000" height="330" rx="18" fill="url(#grid)"/>
+<text x="40" y="44" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="22" fill="#e2e8f0" text-anchor="start" font-weight="700" >A decision after every packet, and a head that says when it is final</text>
+<line x1="70" y1="250" x2="940" y2="250" stroke="#94a3b8"/>
+<line x1="70" y1="250" x2="70" y2="90" stroke="#94a3b8"/>
+<text x="70.0" y="280" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12" fill="#64748b" text-anchor="middle" font-weight="normal" >1</text>
+<text x="183.47826086956522" y="280" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12" fill="#64748b" text-anchor="middle" font-weight="normal" >4</text>
+<text x="334.7826086956522" y="280" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12" fill="#64748b" text-anchor="middle" font-weight="normal" >8</text>
+<text x="486.0869565217391" y="280" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12" fill="#64748b" text-anchor="middle" font-weight="normal" >12</text>
+<text x="637.3913043478261" y="280" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12" fill="#64748b" text-anchor="middle" font-weight="normal" >16</text>
+<text x="788.695652173913" y="280" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12" fill="#64748b" text-anchor="middle" font-weight="normal" >20</text>
+<text x="940.0" y="280" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12" fill="#64748b" text-anchor="middle" font-weight="normal" >24</text>
+<text x="505.0" y="302" font-family="ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" fill="#94a3b8" text-anchor="middle" font-weight="normal" >packet t</text>
+<text x="60" y="254" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12" fill="#64748b" text-anchor="end" font-weight="normal" >0</text>
+<text x="60" y="110.0" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12" fill="#fbbf24" text-anchor="end" font-weight="normal" >τ = 0.9</text>
+<text x="60" y="94" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12" fill="#64748b" text-anchor="end" font-weight="normal" >1</text>
+<line x1="70" y1="106.0" x2="940" y2="106.0" stroke="#fbbf24" stroke-dasharray="6 5" stroke-opacity="0.8"/>
+<path d="M70.0,246.8 L107.8,244.9 L145.7,243.4 L183.5,231.5 L221.3,217.1 L259.1,204.4 L297.0,177.8 L334.8,137.2 L372.6,124.8 L410.4,111.1 L448.3,92.4 L486.1,94.9 L523.9,92.4 L561.7,92.4 L599.6,92.4 L637.4,95.8 L675.2,92.4 L713.0,92.4 L750.9,92.4 L788.7,92.4 L826.5,92.4 L864.3,97.0 L902.2,92.4 L940.0,92.4" fill="none" stroke="#22d3ee" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" pathLength="1" stroke-dasharray="1" filter="url(#glow)"><animate attributeName="stroke-dashoffset" values="1;0;0;1" keyTimes="0;0.45;0.92;0.9201" dur="9.0s" repeatCount="indefinite"/></path>
+<g opacity="0"><animate attributeName="opacity" values="0;1;0;0" keyTimes="0.0000;0.0056;0.9200;1.0000" dur="9.0s" repeatCount="indefinite"/><rect x="63.0" y="257" width="14" height="6" rx="2" fill="#64748b"/></g>
+<g opacity="0"><animate attributeName="opacity" values="0;0;1;0;0" keyTimes="0.0000;0.0196;0.0251;0.9200;1.0000" dur="9.0s" repeatCount="indefinite"/><rect x="100.82608695652175" y="257" width="14" height="6" rx="2" fill="#64748b"/></g>
+<g opacity="0"><animate attributeName="opacity" values="0;0;1;0;0" keyTimes="0.0000;0.0391;0.0447;0.9200;1.0000" dur="9.0s" repeatCount="indefinite"/><rect x="138.6521739130435" y="257" width="14" height="6" rx="2" fill="#a78bfa"/></g>
+<g opacity="0"><animate attributeName="opacity" values="0;0;1;0;0" keyTimes="0.0000;0.0587;0.0643;0.9200;1.0000" dur="9.0s" repeatCount="indefinite"/><rect x="176.47826086956522" y="257" width="14" height="6" rx="2" fill="#a78bfa"/></g>
+<g opacity="0"><animate attributeName="opacity" values="0;0;1;0;0" keyTimes="0.0000;0.0783;0.0838;0.9200;1.0000" dur="9.0s" repeatCount="indefinite"/><rect x="214.30434782608697" y="257" width="14" height="6" rx="2" fill="#a78bfa"/></g>
+<g opacity="0"><animate attributeName="opacity" values="0;0;1;0;0" keyTimes="0.0000;0.0978;0.1034;0.9200;1.0000" dur="9.0s" repeatCount="indefinite"/><rect x="252.1304347826087" y="257" width="14" height="6" rx="2" fill="#fb7185"/></g>
+<g opacity="0"><animate attributeName="opacity" values="0;0;1;0;0" keyTimes="0.0000;0.1174;0.1229;0.9200;1.0000" dur="9.0s" repeatCount="indefinite"/><rect x="289.95652173913044" y="257" width="14" height="6" rx="2" fill="#fb7185"/></g>
+<g opacity="0"><animate attributeName="opacity" values="0;0;1;0;0" keyTimes="0.0000;0.1370;0.1425;0.9200;1.0000" dur="9.0s" repeatCount="indefinite"/><rect x="327.7826086956522" y="257" width="14" height="6" rx="2" fill="#fb7185"/></g>
+<g opacity="0"><animate attributeName="opacity" values="0;0;1;0;0" keyTimes="0.0000;0.1565;0.1621;0.9200;1.0000" dur="9.0s" repeatCount="indefinite"/><rect x="365.60869565217394" y="257" width="14" height="6" rx="2" fill="#fb7185"/></g>
+<g opacity="0"><animate attributeName="opacity" values="0;0;1;0;0" keyTimes="0.0000;0.1761;0.1816;0.9200;1.0000" dur="9.0s" repeatCount="indefinite"/><rect x="403.4347826086956" y="257" width="14" height="6" rx="2" fill="#fb7185"/></g>
+<g opacity="0"><animate attributeName="opacity" values="0;0;1;0;0" keyTimes="0.0000;0.1957;0.2012;0.9200;1.0000" dur="9.0s" repeatCount="indefinite"/><rect x="441.2608695652174" y="257" width="14" height="6" rx="2" fill="#fb7185"/></g>
+<g opacity="0"><animate attributeName="opacity" values="0;0;1;0;0" keyTimes="0.0000;0.2152;0.2208;0.9200;1.0000" dur="9.0s" repeatCount="indefinite"/><rect x="479.0869565217391" y="257" width="14" height="6" rx="2" fill="#fb7185"/></g>
+<g opacity="0"><animate attributeName="opacity" values="0;0;1;0;0" keyTimes="0.0000;0.2348;0.2403;0.9200;1.0000" dur="9.0s" repeatCount="indefinite"/><rect x="516.9130434782609" y="257" width="14" height="6" rx="2" fill="#fb7185"/></g>
+<g opacity="0"><animate attributeName="opacity" values="0;0;1;0;0" keyTimes="0.0000;0.2543;0.2599;0.9200;1.0000" dur="9.0s" repeatCount="indefinite"/><rect x="554.7391304347826" y="257" width="14" height="6" rx="2" fill="#fb7185"/></g>
+<g opacity="0"><animate attributeName="opacity" values="0;0;1;0;0" keyTimes="0.0000;0.2739;0.2795;0.9200;1.0000" dur="9.0s" repeatCount="indefinite"/><rect x="592.5652173913044" y="257" width="14" height="6" rx="2" fill="#fb7185"/></g>
+<g opacity="0"><animate attributeName="opacity" values="0;0;1;0;0" keyTimes="0.0000;0.2935;0.2990;0.9200;1.0000" dur="9.0s" repeatCount="indefinite"/><rect x="630.3913043478261" y="257" width="14" height="6" rx="2" fill="#fb7185"/></g>
+<g opacity="0"><animate attributeName="opacity" values="0;0;1;0;0" keyTimes="0.0000;0.3130;0.3186;0.9200;1.0000" dur="9.0s" repeatCount="indefinite"/><rect x="668.2173913043479" y="257" width="14" height="6" rx="2" fill="#fb7185"/></g>
+<g opacity="0"><animate attributeName="opacity" values="0;0;1;0;0" keyTimes="0.0000;0.3326;0.3382;0.9200;1.0000" dur="9.0s" repeatCount="indefinite"/><rect x="706.0434782608696" y="257" width="14" height="6" rx="2" fill="#fb7185"/></g>
+<g opacity="0"><animate attributeName="opacity" values="0;0;1;0;0" keyTimes="0.0000;0.3522;0.3577;0.9200;1.0000" dur="9.0s" repeatCount="indefinite"/><rect x="743.8695652173913" y="257" width="14" height="6" rx="2" fill="#fb7185"/></g>
+<g opacity="0"><animate attributeName="opacity" values="0;0;1;0;0" keyTimes="0.0000;0.3717;0.3773;0.9200;1.0000" dur="9.0s" repeatCount="indefinite"/><rect x="781.695652173913" y="257" width="14" height="6" rx="2" fill="#fb7185"/></g>
+<g opacity="0"><animate attributeName="opacity" values="0;0;1;0;0" keyTimes="0.0000;0.3913;0.3969;0.9200;1.0000" dur="9.0s" repeatCount="indefinite"/><rect x="819.5217391304348" y="257" width="14" height="6" rx="2" fill="#fb7185"/></g>
+<g opacity="0"><animate attributeName="opacity" values="0;0;1;0;0" keyTimes="0.0000;0.4109;0.4164;0.9200;1.0000" dur="9.0s" repeatCount="indefinite"/><rect x="857.3478260869565" y="257" width="14" height="6" rx="2" fill="#fb7185"/></g>
+<g opacity="0"><animate attributeName="opacity" values="0;0;1;0;0" keyTimes="0.0000;0.4304;0.4360;0.9200;1.0000" dur="9.0s" repeatCount="indefinite"/><rect x="895.1739130434783" y="257" width="14" height="6" rx="2" fill="#fb7185"/></g>
+<g opacity="0"><animate attributeName="opacity" values="0;0;1;0;0" keyTimes="0.0000;0.4500;0.4556;0.9200;1.0000" dur="9.0s" repeatCount="indefinite"/><rect x="933.0" y="257" width="14" height="6" rx="2" fill="#fb7185"/></g>
+<rect x="720" y="60" width="14" height="6" rx="2" fill="#64748b"/>
+<text x="740" y="66" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="11" fill="#94a3b8" text-anchor="start" font-weight="normal" >benign</text>
+<rect x="810" y="60" width="14" height="6" rx="2" fill="#a78bfa"/>
+<text x="830" y="66" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="11" fill="#94a3b8" text-anchor="start" font-weight="normal" >recon</text>
+<rect x="900" y="60" width="14" height="6" rx="2" fill="#fb7185"/>
+<text x="920" y="66" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="11" fill="#94a3b8" text-anchor="start" font-weight="normal" >brute_force</text>
+<text x="40" y="70" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12" fill="#94a3b8" text-anchor="start" font-weight="normal" >ŷ_t   per-packet class</text>
+<text x="240" y="70" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12" fill="#22d3ee" text-anchor="start" font-weight="normal" >p_halt(t)   ‘the answer is correct and will stay correct’</text>
+<g opacity="0"><animate attributeName="opacity" values="0;0;1;0;0" keyTimes="0.0000;0.2123;0.2345;0.9200;1.0000" dur="9.0s" repeatCount="indefinite"/><line x1="448.2608695652174" y1="84" x2="448.2608695652174" y2="250" stroke="#fbbf24" stroke-width="2"/><circle cx="448.2608695652174" cy="92.4" r="6" fill="#fbbf24" filter="url(#glow)"/><rect x="458.2608695652174" y="118.0" width="250" height="44" rx="10" fill="#fbbf24"/><text x="470.2608695652174" y="136.0" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" fill="#0b1020" text-anchor="start" font-weight="700" >alert at packet 11 of 24</text>
+<text x="470.2608695652174" y="154.0" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12" fill="#0b1020" text-anchor="start" font-weight="normal" >the remaining packets cost nothing</text>
+</g>
+</svg>
