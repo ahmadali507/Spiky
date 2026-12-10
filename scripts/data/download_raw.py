@@ -8,7 +8,8 @@ Nothing under data/ is tracked by git (.gitignore: data/raw/*). CIC-IoT2023 has 
 scripts/data/download_cic_iot2023.py.
 
 Edge-IIoTset needs a Kaggle API token: kaggle.com -> Settings -> API -> "Create New Token", save the
-file as %USERPROFILE%\\.kaggle\\kaggle.json (or set KAGGLE_USERNAME and KAGGLE_KEY). The IEEE DataPort
+file as %USERPROFILE%\\.kaggle\\kaggle.json, or put KAGGLE_API_TOKEN=... (or KAGGLE_USERNAME / KAGGLE_KEY)
+in the git-ignored .env at the repo root. The IEEE DataPort
 copy needs an IEEE login in a browser and cannot be scripted.
 
 TON_IoT is a OneDrive/SharePoint share that refuses non-browser clients (HTTP 403), so it is a browser
@@ -38,7 +39,21 @@ PCAP_MAGICS = {b"\xd4\xc3\xb2\xa1", b"\xa1\xb2\xc3\xd4", b"\x4d\x3c\xb2\xa1", b"
 
 
 # ---------------------------------------------------------------- Edge-IIoTset (Kaggle)
+def load_dotenv(path: Path = REPO / ".env") -> None:
+    """KEY=value lines from the git-ignored .env into the environment (no new dependency)."""
+    if not path.exists():
+        return
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            k, v = line.split("=", 1)
+            os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+
+
 def kaggle_token_present() -> bool:
+    load_dotenv()
+    if os.environ.get("KAGGLE_API_TOKEN"):           # kaggle >= 2: access token (Settings -> API)
+        return True
     if os.environ.get("KAGGLE_USERNAME") and os.environ.get("KAGGLE_KEY"):
         return True
     home = Path(os.environ.get("KAGGLE_CONFIG_DIR") or Path.home() / ".kaggle")
