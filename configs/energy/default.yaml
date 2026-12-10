@@ -1,0 +1,8 @@
+# Energy accounting (plan Section 6). Both conventions are always reported; int8 is the headline.
+energy:
+  conventions: [fp32, int8]
+  per_flow: true                 # spike rates measured per flow, not averaged over the test set
+  halting_tau: 0.9               # count operations only up to L_halt at this tau
+  memory_estimate: true          # SRAM read estimate for weights + state per packet
+  weight_bits: 8
+  state_bits: 16

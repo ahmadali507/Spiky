@@ -1,0 +1,13 @@
+# Edge-IIoTset: first dataset through the pipeline (plan Phase 1, weeks 1-2).
+data:
+  name: edge_iiotset
+  raw_dir: data/raw/edge_iiotset
+  out_dir: data/processed/edge_iiotset
+  dir: data/processed/edge_iiotset     # what training configs read
+  label_key: label
+  idle_s: 120.0
+  close_at_l_max: false
+  fractions: [0.7, 0.15, 0.15]
+  cap_per_class: 50000
+  audit_sample: 50
+  max_captures: null                   # set to a small number for a smoke run

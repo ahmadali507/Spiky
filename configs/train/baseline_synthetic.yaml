@@ -1,0 +1,19 @@
+# Train any registered StreamingModel on the synthetic probe set with the shared loop:
+#   python -m spiky.train.train_teacher configs/train/baseline_synthetic.yaml model.name=cnn_lstm
+# Override the model block by adding its config file, e.g. defaults: configs/model/cnn_lstm.yaml.
+defaults:
+  - configs/default.yaml
+  - configs/model/cnn_lstm.yaml
+  - configs/data/synthetic.yaml
+name: baseline_synthetic
+train:
+  epochs: 30
+  batch_size: 64
+  lr: 2.0e-3
+  weight_decay: 0.01
+  grad_clip: 1.0
+  one_cycle: true
+  num_workers: 0
+  class_weight_power: 0.5
+  time_weight_growth: 0.5
+  lambda_halt: 0.1

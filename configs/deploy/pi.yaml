@@ -1,0 +1,10 @@
+# Edge measurement (plan Phase 6 / 6.2): ONNX Runtime INT8 on one Raspberry Pi core.
+deploy:
+  opset: 17
+  quantize: int8                 # TODO(A): static quantization with a calibration split
+  threads: 1
+  pin_core: 2
+  n_calls: 2000
+  batch_sizes: [1, 32]           # per-packet latency and batch-of-flows throughput
+  targets:
+    ms_per_packet: 1.0           # plan: < 1 ms per packet, > 1,000 packets/s per core

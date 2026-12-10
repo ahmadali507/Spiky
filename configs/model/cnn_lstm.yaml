@@ -1,0 +1,12 @@
+# Streaming deep baseline (plan Phase 2): causal 1D-CNN + LSTM, same embedding and heads as the teacher.
+model:
+  name: cnn_lstm
+  d_model: 64
+  conv_kernel: 3
+  conv_channels: 64
+  lstm_hidden: 96
+  lstm_layers: 1
+  dropout: 0.1
+  use_header: true
+  use_bytes: true
+  mask_shortcut_features: false

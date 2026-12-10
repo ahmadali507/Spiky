@@ -1,0 +1,8 @@
+# Standard SNN baseline (plan Phase 2): recurrent LIF network on the same hybrid spike encoder.
+model:
+  name: snn
+  hidden: 128
+  n_layers: 2
+  beta: 0.9
+  threshold: 1.0
+  dropout: 0.1

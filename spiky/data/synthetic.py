@@ -19,7 +19,6 @@ training split only and stored in meta.json, exactly as the real pipeline will d
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -27,14 +26,13 @@ import numpy as np
 
 from spiky.data.contract import (
     BYTES_PER_PACKET,
-    HEADER_FEATURES,
     HEADER_INDEX,
     L_MAX,
     N_HEADER,
-    SCHEMA_VERSION,
     SHARED_CLASSES,
-    continuous_indices,
 )
+from spiky.data.normalize import LOG1P_FEATURES, apply_normalizer, fit_normalizer  # noqa: F401
+from spiky.data.shards import build_meta, write_meta, write_split
 
 CLASSES = list(SHARED_CLASSES)
 C = {name: i for i, name in enumerate(CLASSES)}
@@ -44,7 +42,6 @@ H = HEADER_INDEX
 DP_NONE, DP_WEB, DP_DNS, DP_SSH, DP_MAIL, DP_IOT, DP_OTHER, DP_EPHEMERAL = range(8)
 
 # log1p is applied to these before z-scoring (heavy-tailed byte counts)
-LOG1P_FEATURES = ("pkt_len", "tcp_window", "payload_len")
 
 INJECTION_TOKENS = [b"' OR 1=1--", b"<script>al", b"../../../e", b"UNION SELE", b"; DROP TAB"]
 BENIGN_PAYLOADS = [b"GET / HTTP/1.1\r\nHost", b"POST /api/v1/data HT", b"HTTP/1.1 200 OK\r\nCo",
@@ -367,34 +364,6 @@ def stack_flows(flows: list[Flow]) -> dict[str, np.ndarray]:
             "label": label, "shared_label": label.astype(np.int8)}
 
 
-def fit_normalizer(header: np.ndarray, length: np.ndarray) -> dict:
-    """Per-feature transform + z-score statistics over valid packets (training split only)."""
-    mask = np.arange(header.shape[1])[None, :] < length[:, None]
-    stats = {"transform": {}, "mean": [0.0] * N_HEADER, "std": [1.0] * N_HEADER}
-    for i in continuous_indices():
-        name = HEADER_FEATURES[i].name
-        x = header[:, :, i][mask].astype(np.float64)
-        if name in LOG1P_FEATURES:
-            x = np.log1p(np.maximum(x, 0))
-            stats["transform"][name] = "log1p"
-        else:
-            stats["transform"][name] = "identity"
-        stats["mean"][i] = float(x.mean())
-        stats["std"][i] = float(x.std() + 1e-6)
-    return stats
-
-
-def apply_normalizer(header: np.ndarray, stats: dict) -> np.ndarray:
-    out = header.astype(np.float32).copy()
-    for i in continuous_indices():
-        name = HEADER_FEATURES[i].name
-        x = out[:, :, i]
-        if stats["transform"].get(name) == "log1p":
-            x = np.log1p(np.maximum(x, 0))
-        out[:, :, i] = (x - stats["mean"][i]) / stats["std"][i]
-    return out
-
-
 def write_dataset(out_dir: str | Path, n_flows: int = 1000, seed: int = 0,
                   split: tuple[float, float, float] = (0.7, 0.15, 0.15)) -> dict:
     """Generate, split, normalize (train stats) and write train/val/test .npz + meta.json."""
@@ -410,25 +379,9 @@ def write_dataset(out_dir: str | Path, n_flows: int = 1000, seed: int = 0,
     stats = fit_normalizer(arrays["train"]["header"], arrays["train"]["length"])
     counts = {}
     for k, d in arrays.items():
-        d["header"] = apply_normalizer(d["header"], stats).astype(np.float16)
-        # padded positions must be exactly zero after normalization too
-        pad = np.arange(L_MAX)[None, :] >= d["length"][:, None]
-        d["header"][pad] = 0
-        np.savez_compressed(out / f"{k}.npz", **d)
+        d["header"] = apply_normalizer(d["header"], stats)
+        write_split(out / f"{k}.npz", d)
         counts[k] = np.bincount(d["label"], minlength=len(CLASSES)).tolist()
-    meta = {
-        "schema_version": SCHEMA_VERSION,
-        "dataset": "synthetic_v1",
-        "seed": seed,
-        "n_flows": n_flows,
-        "fine_classes": CLASSES,
-        "shared_classes": list(SHARED_CLASSES),
-        "fine_to_shared": {c: c for c in CLASSES},
-        "header_features": [f.name for f in HEADER_FEATURES],
-        "normalization": stats,
-        "class_counts": counts,
-        "L_max": L_MAX,
-        "bytes_per_packet": BYTES_PER_PACKET,
-    }
-    (out / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    meta = build_meta("synthetic_v1", CLASSES, {c: c for c in CLASSES}, stats, counts, seed=seed, n_flows=n_flows)
+    write_meta(out, meta)
     return meta

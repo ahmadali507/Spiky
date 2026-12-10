@@ -211,3 +211,17 @@ class MambaTeacher(StreamingModel):
                 logits = frozen
         p_halt = self.halting(logits, t)
         return StepOutput(logits, {"layers": new_layers, "t": t + 1, "frozen_logits": frozen}, p_halt)
+
+
+# ---- registry entries (spiky/baselines/registry.py) -------------------------------------------
+from spiky.baselines.registry import register  # noqa: E402
+
+
+@register("mamba_teacher", owner="B", purpose="FP32 conventional Mamba: RQ1 anchor and distillation teacher")
+def build_mamba_teacher(num_classes: int, **cfg) -> MambaTeacher:
+    return MambaTeacher(MambaConfig(num_classes=num_classes, **cfg))
+
+
+@register("mamba_fixed_k", owner="B", purpose="RQ2 control: the teacher read only at the first k packets")
+def build_mamba_fixed_k(num_classes: int, fixed_first_k: int = 5, **cfg) -> MambaTeacher:
+    return MambaTeacher(MambaConfig(num_classes=num_classes, fixed_first_k=fixed_first_k, **cfg))

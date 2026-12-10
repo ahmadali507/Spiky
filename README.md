@@ -252,17 +252,18 @@ classDiagram
 ```
 
 ```
-spiky/models/mamba/teacher.py      pure-PyTorch Mamba: the FP32 teacher and RQ1 anchor, forward == step, per-layer states
-spiky/models/spiking/shift_leak.py the corrected multiplier-free scan with a straight-through k_t
-spiky/models/spiking/encoder.py    hybrid spike encoder
-spiky/models/spiking/neurons.py    soft-reset LIF, ATan surrogate
-spiky/models/base.py               the model contract above
-spiky/models/heads.py              per-packet readout and the halting head
-spiky/metrics/spikes.py            per-flow spike accounting through hooks
-spiky/data/contract.py             the tensor schema and feature specification
-spiky/data/synthetic.py            the probe set
-docs/plan/                         the full research plan
-docs/contracts/, docs/decisions/   frozen interfaces and the reasoning behind non-obvious choices
+spiky/data/        contract, synthetic probe set, PCAP reader, flow builder, features, labels, splits, shards, taxonomy
+spiky/models/      the model contract, embedding, heads, the FP32 Mamba teacher, the spiking encoder / neurons / scan
+spiky/baselines/   model registry and the baseline models
+spiky/train/       losses, halting targets, the shared training loop
+spiky/metrics/     prefix metrics, halting sweeps, per-flow spike recording
+spiky/eval/        evaluation harness, statistics, zero-day and cross-dataset protocols, tables
+spiky/energy/      Horowitz constants, both accounting conventions, the MAC/SOP counter
+spiky/deploy/      ONNX export of step(), integer-only audit, edge benchmark
+scripts/<area>/    command-line entry points; configs/<area>/ their YAML
+tests/             one file per area; pcap fixtures are generated in code
+docs/plan/         the full research plan;  docs/contracts/ frozen interfaces;  docs/decisions/ ADRs
+docs/guides/       one working guide per area
 ```
 
 ## Standing on

@@ -1,0 +1,11 @@
+# Attention baseline (plan Phase 2): 2 layers, d = 64, causal mask, KV cache at inference.
+model:
+  name: transformer
+  d_model: 64
+  n_layers: 2
+  n_heads: 4
+  d_ff: 128
+  dropout: 0.1
+  use_header: true
+  use_bytes: true
+  mask_shortcut_features: false

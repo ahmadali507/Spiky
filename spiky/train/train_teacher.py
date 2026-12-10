@@ -1,9 +1,11 @@
-"""Train the FP32 Mamba teacher (Phase 2) with per-packet CE + halting BCE.
+"""Shared supervised training loop: per-packet CE + halting BCE for any registered StreamingModel.
 
     python -m spiky.train.train_teacher configs/train/teacher_synthetic.yaml [key=value ...]
+    python -m spiky.train.train_teacher configs/train/baseline_synthetic.yaml model.name=cnn_lstm
 
-Writes runs/<name>/{config.json, metrics.jsonl, metrics.csv, best.pt, last.pt}.
-The same loop will train the Spiking Mamba in Stage 1 (only the model class changes).
+`model.name` selects the model from spiky/baselines/registry.py; the rest of the `model` block is
+its config. Writes runs/<name>/{config.json, metrics.jsonl, metrics.csv, best.pt, last.pt}.
+Stage 1 of the spiking student uses this loop unchanged; Stage 2 adds distillation terms.
 """
 
 from __future__ import annotations
@@ -16,9 +18,10 @@ import torch
 from omegaconf import OmegaConf
 from torch.utils.data import DataLoader
 
+from spiky.baselines.registry import build_model as registry_build
 from spiky.data import NPZFlowDataset, collate_flows
 from spiky.metrics.classification import prefix_metrics
-from spiky.models.mamba.teacher import MambaConfig, MambaTeacher
+from spiky.models.base import StreamingModel
 from spiky.train.losses import halting_bce, inverse_frequency_weights, per_packet_ce
 from spiky.train.targets import halting_targets
 from spiky.utils.config import load_config
@@ -26,9 +29,11 @@ from spiky.utils.logging import RunLogger
 from spiky.utils.seed import seed_everything, worker_init_fn
 
 
-def build_model(cfg, num_classes: int) -> MambaTeacher:
-    mcfg = MambaConfig(num_classes=num_classes, **OmegaConf.to_container(cfg.model, resolve=True))
-    return MambaTeacher(mcfg)
+def build_model(cfg, num_classes: int) -> StreamingModel:
+    """Any registered model: `model.name` picks it, the rest of `model` is its config."""
+    mcfg = dict(OmegaConf.to_container(cfg.model, resolve=True))
+    name = mcfg.pop("name", "mamba_teacher")
+    return registry_build(name, num_classes, **mcfg)
 
 
 @torch.no_grad()

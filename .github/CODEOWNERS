@@ -1,0 +1,30 @@
+# Review requests follow the work split in docs/guides/README.md (plan Section 8.1).
+# Person A: data, baselines, evaluation, energy, deployment.  Person B: models, training, spiking block.
+
+/spiky/data/            @Abdul-Rehman-Tahir01
+/spiky/baselines/       @Abdul-Rehman-Tahir01
+/spiky/eval/            @Abdul-Rehman-Tahir01
+/spiky/energy/          @Abdul-Rehman-Tahir01 @ahmadali507
+/spiky/deploy/          @Abdul-Rehman-Tahir01
+/scripts/data/          @Abdul-Rehman-Tahir01
+/scripts/eval/          @Abdul-Rehman-Tahir01
+/scripts/energy/        @Abdul-Rehman-Tahir01 @ahmadali507
+/scripts/deploy/        @Abdul-Rehman-Tahir01
+/configs/data/          @Abdul-Rehman-Tahir01
+/configs/eval/          @Abdul-Rehman-Tahir01
+/configs/energy/        @Abdul-Rehman-Tahir01
+/configs/deploy/        @Abdul-Rehman-Tahir01
+
+/spiky/models/          @ahmadali507
+/spiky/train/           @ahmadali507
+/spiky/metrics/         @ahmadali507
+/configs/model/         @ahmadali507
+/configs/train/         @ahmadali507
+
+# shared ground: both review
+/spiky/data/contract.py @ahmadali507 @Abdul-Rehman-Tahir01
+/spiky/models/base.py   @ahmadali507 @Abdul-Rehman-Tahir01
+/docs/contracts/        @ahmadali507 @Abdul-Rehman-Tahir01
+/docs/decisions/        @ahmadali507 @Abdul-Rehman-Tahir01
+/pyproject.toml         @ahmadali507 @Abdul-Rehman-Tahir01
+/.github/               @ahmadali507 @Abdul-Rehman-Tahir01

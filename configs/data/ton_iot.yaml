@@ -1,0 +1,16 @@
+# TON_IoT network captures with CSV-join labels (plan Phase 1, weeks 2-3).
+data:
+  name: ton_iot
+  raw_dir: data/raw/ton_iot/pcap
+  out_dir: data/processed/ton_iot
+  dir: data/processed/ton_iot
+  label_key: label
+  labeler:
+    processed_csv: data/raw/ton_iot/processed/Network_dataset.csv   # TODO(A): confirm file name
+    window_s: 1.0
+  idle_s: 120.0
+  close_at_l_max: false
+  fractions: [0.7, 0.15, 0.15]
+  cap_per_class: 50000
+  audit_sample: 50
+  max_captures: null
