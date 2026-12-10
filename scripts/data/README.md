@@ -5,9 +5,13 @@ shards to `data/processed/<dataset>/`, in the layout `spiky/data/catalog.py` des
 
 | dataset | how | where it lands |
 |---|---|---|
-| Edge-IIoTset | IEEE DataPort zip (1.48 GB) or Kaggle; unzip | `data/raw/edge_iiotset/` |
-| TON_IoT | UNSW site: raw network PCAPs + processed network CSV | `data/raw/ton_iot/{pcap,processed}/` |
+| Edge-IIoTset | `python scripts/data/download_raw.py edge_iiotset` (Kaggle API, needs `~/.kaggle/kaggle.json`; 1.5 GB zip, unzipped by the script). IEEE DataPort needs a browser login. | `data/raw/edge_iiotset/` |
+| TON_IoT | `python scripts/data/download_raw.py ton_iot` prints the steps: the UNSW OneDrive share refuses scripts (403), so download "1 Raw datasets/Network datasets" (pcap) and the processed network CSV in a browser | `data/raw/ton_iot/{pcap,processed}/` |
 | CIC-IoT2023 | `python scripts/data/download_cic_iot2023.py` (start day 1) | `data/raw/cic_iot2023/PCAP/` |
+
+`python scripts/data/download_raw.py edge_iiotset ton_iot --verify` checks what is on disk: every
+capture must have a pcap/pcapng magic number, and it lists captures per folder so the labeller's
+folder-to-class mapping can be confirmed. The raw data is never committed (`.gitignore`: `data/raw/*`).
 
 Then:
 
