@@ -1,0 +1,8 @@
+# Shared defaults merged under every experiment config.
+seed: 0
+device: cuda
+run_dir: runs
+name: default
+track:
+  wandb: false
+  project: spiky

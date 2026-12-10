@@ -1,0 +1,16 @@
+defaults:
+  - configs/default.yaml
+  - configs/model/mamba_teacher.yaml
+  - configs/data/synthetic.yaml
+name: teacher_synthetic
+train:
+  epochs: 30
+  batch_size: 64
+  lr: 2.0e-3
+  weight_decay: 0.01
+  grad_clip: 1.0
+  one_cycle: true
+  num_workers: 0
+  class_weight_power: 0.5
+  time_weight_growth: 0.5
+  lambda_halt: 0.1

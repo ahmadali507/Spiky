@@ -1,0 +1,56 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "spiky"
+version = "0.1.0"
+description = "Spiking Mamba for streaming network intrusion detection (selectivity-preserving spiking SSM with per-packet early exit)"
+readme = "README.md"
+requires-python = ">=3.11,<3.13"
+license = { text = "MIT" }
+authors = [
+  { name = "Ahmad Ali" },
+]
+dependencies = [
+  # torch is installed separately with the CUDA index, see scripts/setup_env.*
+  "torch>=2.4",
+  "numpy>=1.26",
+  "omegaconf>=2.3",
+  "pyyaml>=6.0",
+  "tqdm>=4.66",
+  "scikit-learn>=1.4",
+  "polars>=1.0",
+  "pyarrow>=15",
+  "torchinfo>=1.8",
+]
+
+[project.optional-dependencies]
+# Person A: PCAP parsing, baselines, export, edge measurement
+data = ["dpkt>=1.9.8"]
+baselines = ["xgboost>=2.0"]
+snn = ["spikingjelly>=0.0.0.0.14"]
+export = ["onnx>=1.16", "onnxruntime>=1.18"]
+track = ["wandb>=0.17"]
+dev = ["pytest>=8", "pytest-cov>=5", "ruff>=0.6", "python-docx>=1.1"]
+all = ["spiky[data,baselines,snn,export,track,dev]"]
+
+[tool.setuptools.packages.find]
+include = ["spiky*"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "NPY"]
+ignore = ["E741", "UP042"]  # short math names (l, I) are fine in model code; str-Enum is intentional
+
+[tool.ruff.lint.per-file-ignores]
+"spiky/data/synthetic.py" = ["E501"]  # dense packet-builder tables read better on one line
+"tests/*" = ["E501"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra -q"
+filterwarnings = ["ignore::DeprecationWarning"]

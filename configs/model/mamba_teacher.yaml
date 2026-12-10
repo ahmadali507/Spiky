@@ -1,0 +1,15 @@
+# FP32 conventional Mamba teacher (plan Phase 2): ~130K parameters.
+model:
+  d_model: 64
+  n_layers: 4
+  d_state: 16
+  expand: 2
+  d_conv: 4
+  dt_rank: null
+  dt_min: 0.001
+  dt_max: 0.1
+  dropout: 0.1
+  use_header: true
+  use_bytes: true
+  mask_shortcut_features: false
+  fixed_first_k: null

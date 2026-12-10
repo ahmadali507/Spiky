@@ -1,0 +1,5 @@
+# RQ2 control: the teacher read only at k = 5 packets (MambaNetBurst-style window), no halting.
+defaults:
+  - configs/model/mamba_teacher.yaml
+model:
+  fixed_first_k: 5

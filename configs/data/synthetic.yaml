@@ -1,0 +1,3 @@
+data:
+  dir: data/synthetic
+  label_key: label      # or shared_label for the six-class cross-dataset task
