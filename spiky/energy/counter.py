@@ -38,12 +38,35 @@ class OpCounter:
     def __init__(self, model: nn.Module):
         self.model = model
         self._handles = []
-        self.macs: dict[str, Tensor] = defaultdict(lambda: torch.zeros(0))
-        self.sops: dict[str, Tensor] = defaultdict(lambda: torch.zeros(0))
+        # per module: counts of the current batch (B,), and closed batches as a list of (B_i,)
+        self.macs: dict[str, Tensor] = {}
+        self.sops: dict[str, Tensor] = {}
+        self._done_macs: dict[str, list[Tensor]] = defaultdict(list)
+        self._done_sops: dict[str, list[Tensor]] = defaultdict(list)
 
     def _add(self, store: dict[str, Tensor], name: str, per_sample: Tensor) -> None:
-        cur = store[name]
-        store[name] = per_sample if cur.numel() == 0 else cur + per_sample
+        cur = store.get(name)
+        if cur is not None and cur.shape[0] != per_sample.shape[0]:
+            self.next_batch()            # safety net: a new batch size means a new batch
+            cur = None
+        store[name] = per_sample.detach().cpu() if cur is None else cur + per_sample.detach().cpu()
+
+    def next_batch(self) -> None:
+        """Close the current batch so the next one's per-flow counts are concatenated, not added.
+        Call it after every batch (`forward`, or the `step` loop over one batch)."""
+        for name, c in self.macs.items():
+            self._done_macs[name].append(c)
+        for name, c in self.sops.items():
+            self._done_sops[name].append(c)
+        self.macs.clear()
+        self.sops.clear()
+
+    def _all(self, done: dict[str, list[Tensor]], cur: dict[str, Tensor]) -> dict[str, Tensor]:
+        out = {}
+        for name in set(done) | set(cur):
+            parts = list(done.get(name, [])) + ([cur[name]] if name in cur else [])
+            out[name] = torch.cat(parts)
+        return out
 
     def _hook(self, name: str):
         def fn(module: nn.Module, inputs, output: Tensor):
@@ -83,9 +106,19 @@ class OpCounter:
         self._handles.clear()
 
     def per_sample(self) -> dict[str, Tensor]:
-        macs = sum(self.macs.values()) if self.macs else torch.zeros(0)
-        sops = sum(self.sops.values()) if self.sops else torch.zeros(0)
-        return {"macs": macs, "sops": sops}
+        """(N,) MACs and SOPs per flow over every batch seen so far."""
+        macs = self._all(self._done_macs, self.macs)
+        sops = self._all(self._done_sops, self.sops)
+        return {"macs": sum(macs.values()) if macs else torch.zeros(0),
+                "sops": sum(sops.values()) if sops else torch.zeros(0)}
+
+    def per_module(self) -> dict[str, dict[str, float]]:
+        """Mean MACs / SOPs per flow for every hooked module (the op table of docs/reports)."""
+        macs = self._all(self._done_macs, self.macs)
+        sops = self._all(self._done_sops, self.sops)
+        return {name: {"macs": float(macs[name].mean()) if name in macs else 0.0,
+                       "sops": float(sops[name].mean()) if name in sops else 0.0}
+                for name in set(macs) | set(sops)}
 
     def energy_per_sample_pj(self, convention: str = "int8") -> Tensor:
         p = self.per_sample()

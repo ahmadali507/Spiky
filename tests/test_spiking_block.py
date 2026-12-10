@@ -1,0 +1,222 @@
+"""Spiking Mamba block v0 and the non-selective control (plan week 2-3 for Person B).
+
+The model-contract suite (shapes, forward == step, gradients) already runs on both registry entries
+in tests/test_model_registry.py; these tests pin the block-specific claims:
+  * the SSM state has exactly the teacher's shape, so Stage 2 state alignment is well defined;
+  * the block's scan reproduces the teacher's recurrence when the decay is dyadic;
+  * the non-selective variant is time-invariant and the same size;
+  * every spiking module is seen by SpikeRecorder in both forward and step mode, with sane rates;
+  * the ablation flags run through the same forward == step path;
+  * surrogate gradients actually reduce the loss.
+"""
+
+from __future__ import annotations
+
+import math
+
+import pytest
+import torch
+
+from spiky.baselines.registry import build_model
+from spiky.metrics.spikes import SpikeRecorder
+from spiky.models.mamba.teacher import MambaBlock, MambaConfig
+from spiky.models.spiking.block import SpikingMambaBlock, SpikingMambaConfig, clamp_ste
+from spiky.models.spiking.model import SpikingMamba
+from spiky.models.spiking.shift_leak import beta_from_k
+from spiky.train.losses import per_packet_ce
+
+
+def _small(**kw) -> SpikingMambaConfig:
+    return SpikingMambaConfig(num_classes=6, d_model=16, n_layers=2, d_state=8, **kw)
+
+
+def test_state_shape_matches_teacher(small_batch):
+    student = SpikingMamba(SpikingMambaConfig(num_classes=6)).eval()
+    teacher_cfg = MambaConfig(num_classes=6)
+    B, L = small_batch.batch_size, small_batch.seq_len
+    states = student.ssm_states(small_batch)
+    assert len(states) == student.cfg.n_layers
+    for u in states:
+        assert u.shape == (B, L, teacher_cfg.d_inner, teacher_cfg.d_state)
+    st = student.init_state(B, "cpu")
+    assert st["layers"][0]["u"].shape == (B, teacher_cfg.d_inner, teacher_cfg.d_state)
+
+
+def test_block_scan_matches_teacher_recurrence_with_dyadic_decay():
+    """With A shared across states and dt chosen so that exp(dt A) = 1 - 2^-k exactly, the student's
+    ssm_update equals the teacher's h_t = Abar h_{t-1} + (dt B) x_t and y_t = <C, h_t> + D x_t on the
+    same spikes. (Different A per state only adds the rounding of k, tested in test_shift_leak.py.)"""
+    torch.manual_seed(0)
+    cfg = _small()
+    student = SpikingMambaBlock(cfg)
+    teacher = MambaBlock(MambaConfig(num_classes=6, d_model=cfg.d_model, d_state=cfg.d_state))
+    di, ds = cfg.d_inner, cfg.d_state
+    with torch.no_grad():
+        student.A_log.copy_(torch.log(torch.rand(di, 1) * 3 + 0.5).expand(di, ds))
+        teacher.A_log.copy_(student.A_log)
+        teacher.D.copy_(student.D)
+    A = student.A()                                                   # (di, ds), equal across states
+    B, L = 3, 12
+    k = torch.randint(1, 9, (di,)).float()
+    dt = torch.log(beta_from_k(k)) / A[:, 0]                          # exp(dt A) = 1 - 2^-k
+    assert (dt > 0).all()
+    c = (torch.rand(B, L, di) < 0.3).float()                          # spikes
+    Bm, Cm = torch.randn(B, L, ds), torch.randn(B, L, ds)
+    dt_b = dt.expand(B, L, -1)
+    y_t, h_t, hs = teacher.scan(c, dt_b, Bm, Cm, return_states=True)
+    u, ys = torch.zeros(B, di, ds), []
+    for t in range(L):
+        u, y = student.ssm_update(u, c[:, t], dt_b[:, t], Bm[:, t].unsqueeze(1), Cm[:, t].unsqueeze(1))
+        ys.append(y)
+    assert hs.shape == (B, L, di, ds)
+    assert torch.allclose(u, h_t, atol=1e-4), (u - h_t).abs().max()
+    assert torch.allclose(torch.stack(ys, 1), y_t, atol=1e-4)
+
+
+def test_nonselective_is_time_invariant_and_same_size(small_batch):
+    sel = build_model("spiking_mamba", 6)
+    non = build_model("spiking_ssm_nonselective", 6)
+    assert sel.selective and not non.selective
+    blk = non.layers[0]
+    c1 = (torch.rand(5, blk.cfg.d_inner) < 0.3).float()
+    c2 = (torch.rand(5, blk.cfg.d_inner) < 0.3).float()
+    for a, b in zip(blk.selectivity(c1), blk.selectivity(c2), strict=True):
+        assert torch.equal(a, b), "non-selective dt/B/C must not depend on the input"
+    assert blk.shift_amounts(blk.selectivity(c1)[0]).unique().numel() <= 8
+    n_sel, n_non = sel.count_parameters(), non.count_parameters()
+    assert abs(n_sel - n_non) / n_sel < 0.05, (n_sel, n_non)
+    # the selective block does depend on its input
+    blk = sel.layers[0]
+    dt1, _, _ = blk.selectivity(c1)
+    dt2, _, _ = blk.selectivity(c2)
+    assert not torch.allclose(dt1, dt2)
+
+
+@pytest.mark.parametrize("use_step", [False, True])
+def test_every_spiking_module_is_recorded(small_batch, use_step):
+    torch.manual_seed(0)
+    model = SpikingMamba(SpikingMambaConfig(num_classes=6, n_layers=2))
+    model.train()
+    with SpikeRecorder(model) as rec:
+        model(small_batch)
+        rates = rec.summary()
+    expected = {"encoder"} | {f"layers.{i}.{n}" for i in range(2)
+                               for n in ("lif_in", "lif_x", "lif_conv", "lif_out", "gate")}
+    assert set(rates) == expected, set(rates) ^ expected
+    for name, r in rates.items():
+        if name != "encoder":
+            assert 0.02 <= r["rate"] <= 0.5, f"{name}: init spike rate {r['rate']:.3f} outside the Stage 1 gate"
+    model.eval()
+    with SpikeRecorder(model) as rec:
+        if use_step:
+            model.forward_by_steps(small_batch)
+        else:
+            model(small_batch)
+        assert set(rec.summary()) == expected
+        assert all(v > 0 for v in rec.per_sample_counts()["encoder"].tolist())
+
+
+def test_manual_ops_accounting():
+    cfg = SpikingMambaConfig(num_classes=6)
+    m = SpikingMamba(cfg)
+    di, ds = cfg.d_inner, cfg.d_state
+    ops = m.manual_ops_per_packet()
+    assert ops["mac"] == cfg.n_layers * 2 * di * ds and ops["acc"] == cfg.n_layers * (2 * di * ds + di)
+
+
+@pytest.mark.parametrize("flags", [
+    {"beta_form": "naive"}, {"reset_on": "state"}, {"spike_before_conv": False},
+    {"selective": False, "reset_on": "state"}, {"learn_thresholds": False}, {"use_bytes": False},
+])
+def test_ablation_flags_keep_forward_equal_to_step(small_batch, flags):
+    torch.manual_seed(0)
+    model = SpikingMamba(_small(**flags)).eval()
+    out = model(small_batch)
+    by_steps = model.forward_by_steps(small_batch)
+    mask = small_batch.mask()
+    assert (out.logits - by_steps.logits).abs()[mask].max() < 1e-4
+    assert (out.p_halt - by_steps.p_halt).abs()[mask].max() < 1e-4
+
+
+def test_naive_beta_forgets_and_shift_leak_remembers():
+    """The block-level version of the fix-#1 regression: with no input after packet 1, the corrected
+    state is still alive 50 packets later; the naive form is dead."""
+    torch.manual_seed(0)
+    alive, dead = [], []
+    for form, sink in (("shift_leak", alive), ("naive", dead)):
+        blk = SpikingMambaBlock(_small(beta_form=form, selective=False))
+        with torch.no_grad():
+            blk.dt_param.fill_(1e-3)                                 # abar ~ 1 -> k = 8 everywhere
+        u = torch.zeros(1, blk.cfg.d_inner, blk.cfg.d_state)
+        c = torch.ones(1, blk.cfg.d_inner)
+        dt, Bm, Cm = blk.selectivity(c)
+        u, _ = blk.ssm_update(u, c, dt, Bm, Cm)
+        u0 = u.abs().mean()
+        for _ in range(50):
+            u, _ = blk.ssm_update(u, torch.zeros_like(c), dt, Bm, Cm)
+        sink.append(float(u.abs().mean() / u0))
+    assert alive[0] > math.exp(-50 / 256) * 0.9 and dead[0] < 1e-6, (alive, dead)
+
+
+def test_clamp_ste_gradient_passes_outside_the_range():
+    x = torch.tensor([-1.0, 0.05, 2.0], requires_grad=True)
+    y = clamp_ste(x, 1e-4, 0.5)
+    assert torch.allclose(y, torch.tensor([1e-4, 0.05, 0.5]), atol=1e-6)
+    y.sum().backward()
+    assert torch.equal(x.grad, torch.ones(3))
+
+
+def test_surrogate_training_reduces_loss(small_batch):
+    torch.manual_seed(0)
+    model = SpikingMamba(_small())
+    opt = torch.optim.Adam(model.parameters(), lr=3e-3)
+    mask = small_batch.mask()
+    losses = []
+    for _ in range(12):
+        out = model(small_batch)
+        loss = per_packet_ce(out.logits, small_batch.label, mask)
+        opt.zero_grad()
+        loss.backward()
+        opt.step()
+        losses.append(loss.item())
+    assert losses[-1] < losses[0] * 0.9, losses
+    # spike rates after a few steps are still alive (no dead layer)
+    model.train()
+    with SpikeRecorder(model) as rec:
+        model(small_batch)
+    for name, r in rec.summary().items():
+        assert r["rate"] > 0.005, f"{name} died: {r['rate']}"
+
+
+def test_recorders_concatenate_per_flow_counts_across_batches(small_batch):
+    """Per-flow counts over batches of different sizes (the last batch of a split is smaller):
+    SpikeRecorder and OpCounter concatenate across batches and add only within a batch."""
+    from spiky.data.contract import Batch
+    from spiky.energy.counter import OpCounter
+
+    torch.manual_seed(0)
+    model = SpikingMamba(_small()).eval()
+    n = small_batch.batch_size
+    sub = lambda a, b: Batch(**{k: getattr(small_batch, k)[a:b] for k in  # noqa: E731
+                                ("header", "raw_bytes", "length", "flow_len", "label", "shared_label")})
+    with torch.no_grad(), SpikeRecorder(model) as rec, OpCounter(model) as oc:
+        model(sub(0, n - 5))
+        rec.next_batch()
+        oc.next_batch()
+        model.forward_by_steps(sub(n - 5, n))      # a smaller batch, through step: calls add up per flow
+        rec.next_batch()
+        oc.next_batch()
+    counts = rec.per_sample_counts()
+    assert all(c.shape == (n,) for c in counts.values())
+    assert oc.per_sample()["sops"].shape == (n,)
+    # the same flows seen in one batch give the same per-flow numbers
+    with torch.no_grad(), SpikeRecorder(model) as rec1, OpCounter(model) as oc1:
+        model(small_batch)
+    for name, c in rec1.per_sample_counts().items():
+        assert torch.allclose(c, counts[name]), name
+    assert torch.allclose(oc1.per_sample()["sops"], oc.per_sample()["sops"])
+    # without next_batch(), a batch of a different size still starts a new batch (safety net)
+    with torch.no_grad(), SpikeRecorder(model) as rec2:
+        model(sub(0, n - 5))
+        model(sub(n - 5, n))
+    assert all(c.shape == (n,) for c in rec2.per_sample_counts().values())

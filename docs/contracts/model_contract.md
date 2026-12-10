@@ -42,6 +42,14 @@ Pure PyTorch, n_layers 4, d_model 64, d_inner 128, d_state 16, dt_rank 4, conv k
 Sequential selective scan (L ≤ 64). `MambaBlock.scan` is the reference the student's
 shift-leak scan must match state for state (Section 3.6); `return_states=True` returns h_t.
 
-## Student (Spiking Mamba) — to be filled in weeks 2–3
-Same interface. State per layer: `u` (B, d_inner, d_state) INT16-representable, conv ring
-buffer (B, d_inner, 3), output LIF membrane (B, d_inner). Encoder state: previous header.
+## Student (Spiking Mamba, `spiky/models/spiking/model.py`; ADR 0005)
+Same interface; registry names `spiking_mamba` and `spiking_ssm_nonselective` (the same class
+with `selective=False`). State per layer (all tensors, zero-initialised, so one step graph
+exports for every packet): `u` (B, d_inner, d_state) INT16-representable, conv ring buffer
+(B, d_inner, 3), LIF membranes `v_in` (B, d_model), `v_x`, `v_conv`, `v_out` (B, d_inner).
+Encoder state: previous header (None before packet 1; the first-packet branch is the one
+place the step graph differs, to be unified before the ONNX export in Phase 6). Extras:
+`out.aux["output_spike_rate"]` (B, L, n_layers) per-layer output spike rate, also the halting
+head's `extra`; `model.ssm_states(batch)` the per-layer `u` for Stage 2 state alignment
+(same shape as the teacher's `h`); `model.manual_ops_per_packet()` the arithmetic outside
+`nn.Linear` / `nn.Conv1d` for the energy counter.

@@ -29,8 +29,8 @@ class ATanSpike(torch.autograd.Function):
     def backward(ctx, grad_out: Tensor):
         (x,) = ctx.saved_tensors
         a = ctx.alpha
-        grad = a / 2 / (1 + (math.pi / 2 * a * x) ** 2)
-        return grad_out * grad, None
+        grad = grad_out * (a / 2) / (1 + (math.pi / 2 * a * x).square())
+        return grad, None
 
 
 def spike_fn(x: Tensor, alpha: float = 2.0) -> Tensor:
@@ -42,7 +42,7 @@ class LIF(SpikingModuleMixin, nn.Module):
 
     v_t = beta * v_{t-1} + I_t ;  s_t = H(v_t - v_th) ;  v_t <- v_t - v_th * s_t  (soft reset)
     `forward(I)` runs over a (B, L, ...) time axis (training); `step(I, v)` does one packet.
-    beta = 1 keeps a pure integrator (used after the conv in the spiking block).
+    beta = 1 would be a pure integrator; the spiking block uses a configurable leak (default 0.5).
     """
 
     def __init__(self, v_th: float = 1.0, beta: float = 0.5, alpha: float = 2.0,
@@ -58,17 +58,24 @@ class LIF(SpikingModuleMixin, nn.Module):
     def threshold(self) -> Tensor:
         return self.v_th if isinstance(self.v_th, nn.Parameter) else self.v_th_buf
 
-    def step(self, I: Tensor, v: Tensor | None) -> tuple[Tensor, Tensor]:
+    def _step(self, I: Tensor, v: Tensor | None) -> tuple[Tensor, Tensor]:
         v = I if v is None else self.beta * v + I
         s = spike_fn(v - self.threshold, self.alpha)
         reset = s.detach() if self.detach_reset else s
         return s, v - self.threshold * reset
 
-    def forward(self, I: Tensor) -> Tensor:
-        """I (B, L, ...) -> spikes (B, L, ...), membrane starts at 0 for every flow."""
-        v = None
+    def step(self, I: Tensor, v: Tensor | None) -> tuple[Tensor, Tensor]:
+        """One packet: I (B, ...) and the membrane v (or None at the first packet) -> (spikes, v).
+        Goes through `__call__` so forward hooks (SpikeRecorder, the energy counter) see every call."""
+        return self(I, v, single_step=True)
+
+    def forward(self, I: Tensor, v: Tensor | None = None, single_step: bool = False):
+        """I (B, L, ...) -> spikes (B, L, ...), membrane starts at 0 for every flow.
+        With single_step=True: one packet, returns (spikes (B, ...), membrane)."""
+        if single_step:
+            return self._step(I, v)
         out = []
-        for t in range(I.shape[1]):
-            s, v = self.step(I[:, t], v)
+        for I_t in I.unbind(1):          # unbind: no full-size zero tensor per step in the backward
+            s, v = self._step(I_t, v)
             out.append(s)
         return torch.stack(out, 1)

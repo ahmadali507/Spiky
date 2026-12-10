@@ -1,0 +1,27 @@
+# Spiking Mamba student v0 (plan Section 3): same widths as the teacher, ~170K parameters.
+model:
+  name: spiking_mamba
+  d_model: 64
+  n_layers: 4
+  d_state: 16
+  expand: 2
+  d_conv: 4
+  dt_rank: null
+  dt_min: 0.001
+  dt_max: 0.1
+  dt_floor: 0.0001
+  dt_clip: 0.5
+  selective: true
+  beta_form: shift_leak      # ablation: naive
+  reset_on: output           # ablation: state
+  spike_before_conv: true    # ablation: false (conv on dense input, MACs)
+  v_th: 1.0
+  lif_beta: 0.5
+  learn_thresholds: true
+  surrogate_alpha: 2.0
+  bn_momentum_in_loop: 0.01
+  n_levels: 4
+  theta_init: 0.1
+  level_every_packet: false
+  use_bytes: true
+  mask_shortcut_features: false

@@ -36,9 +36,17 @@ def main(argv: list[str]) -> dict:
     with torch.no_grad(), OpCounter(model) as oc, SpikeRecorder(model) as sr:
         for batch in dl:
             model(batch.to(a.device))
+            oc.next_batch()
+            sr.next_batch()
     s = oc.summary()
-    s.update({"model": name, "mean_spike_rate": sr.mean_rate() if model.spiking_modules() else None,
-              "n_flows": len(dl.dataset)})
+    spiking = bool(model.spiking_modules())
+    s.update({"model": name, "mean_spike_rate": sr.mean_rate() if spiking else None,
+              "n_flows": len(dl.dataset), "per_module": oc.per_module()})
+    if spiking:
+        s["spike_rate_per_module"] = {k: v["rate"] for k, v in sr.summary().items()}
+    if hasattr(model, "manual_ops_per_packet"):
+        # TODO(A): multiply by the packets actually processed per flow (L_halt) and add to the totals
+        s["manual_ops_per_packet"] = model.manual_ops_per_packet()
     out = Path(a.checkpoint).parent / f"energy_{a.split}.json"
     out.write_text(json.dumps(s, indent=2), encoding="utf-8")
     print(json.dumps(s, indent=2))

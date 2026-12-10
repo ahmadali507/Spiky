@@ -124,11 +124,16 @@ class HybridSpikeEncoder(SpikingModuleMixin, nn.Module):
         return {"prev_header": None}
 
     def step(self, header: Tensor, raw_bytes: Tensor, state: dict) -> tuple[Tensor, dict]:
-        s = self.encode(header, raw_bytes, state["prev_header"])
+        """One packet per flow. Goes through `__call__` so forward hooks (SpikeRecorder) see it."""
+        s = self(header, raw_bytes, state["prev_header"], single_step=True)
         return s, {"prev_header": header}
 
-    def forward(self, header: Tensor, raw_bytes: Tensor) -> Tensor:
-        """header (B, L, F), raw_bytes (B, L, 64) -> spikes (B, L, out_dim)."""
+    def forward(self, header: Tensor, raw_bytes: Tensor, prev_header: Tensor | None = None,
+                single_step: bool = False) -> Tensor:
+        """header (B, L, F), raw_bytes (B, L, 64) -> spikes (B, L, out_dim).
+        With single_step=True: one packet (B, F), (B, 64) and the previous header -> (B, out_dim)."""
+        if single_step:
+            return self.encode(header, raw_bytes, prev_header)
         out = [self.encode(header[:, 0], raw_bytes[:, 0], None)]
         for t in range(1, header.shape[1]):
             out.append(self.encode(header[:, t], raw_bytes[:, t], header[:, t - 1]))

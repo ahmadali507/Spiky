@@ -13,14 +13,20 @@ from __future__ import annotations
 
 from collections import defaultdict
 
+import torch
 from torch import Tensor, nn
 
 
 class SpikeRecorder:
+    """Per-flow spike counts. Calls on the *same* batch (one `forward`, or one `step` per packet)
+    add up per flow; call `next_batch()` between batches so per-flow vectors are concatenated,
+    not added. A change of batch size flushes automatically as a safety net."""
+
     def __init__(self, model: nn.Module):
         self.model = model
         self.handles = []
-        self.counts: dict[str, Tensor] = {}
+        self._cur: dict[str, Tensor] = {}
+        self._done: dict[str, list[Tensor]] = defaultdict(list)
         self.numel: dict[str, int] = defaultdict(int)
         self.calls: dict[str, int] = defaultdict(int)
 
@@ -29,7 +35,11 @@ class SpikeRecorder:
             s = output[0] if isinstance(output, tuple) else output
             s = s.detach()
             per_sample = s.abs().flatten(1).sum(1) if s.dim() > 1 else s.abs().reshape(1)
-            self.counts[name] = per_sample if name not in self.counts else self.counts[name] + per_sample
+            cur = self._cur.get(name)
+            if cur is not None and cur.shape[0] != per_sample.shape[0]:
+                self.next_batch()
+                cur = None
+            self._cur[name] = per_sample if cur is None else cur + per_sample
             self.numel[name] += s.numel()
             self.calls[name] += 1
         return fn
@@ -45,23 +55,37 @@ class SpikeRecorder:
             h.remove()
         self.handles.clear()
 
+    def next_batch(self) -> None:
+        """Close the current batch: its per-flow counts are kept, the next batch starts fresh."""
+        for name, c in self._cur.items():
+            self._done[name].append(c.cpu())
+        self._cur.clear()
+
     def reset(self) -> None:
-        self.counts.clear()
+        self._cur.clear()
+        self._done.clear()
         self.numel.clear()
         self.calls.clear()
 
     def per_sample_counts(self) -> dict[str, Tensor]:
-        return dict(self.counts)
+        """Per module: (N,) spikes per flow over every batch seen so far."""
+        out = {}
+        for name in set(self._done) | set(self._cur):
+            parts = list(self._done.get(name, []))
+            if name in self._cur:
+                parts.append(self._cur[name].cpu())
+            out[name] = torch.cat(parts)
+        return out
 
     def summary(self) -> dict[str, dict[str, float]]:
         out = {}
-        for name, c in self.counts.items():
+        for name, c in self.per_sample_counts().items():
             total = float(c.sum())
             out[name] = {"spikes": total, "numel": self.numel[name],
                          "rate": total / max(1, self.numel[name]), "calls": self.calls[name]}
         return out
 
     def mean_rate(self) -> float:
-        tot = sum(float(c.sum()) for c in self.counts.values())
+        tot = sum(float(c.sum()) for c in self.per_sample_counts().values())
         n = sum(self.numel.values())
         return tot / max(1, n)

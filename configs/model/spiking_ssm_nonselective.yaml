@@ -1,0 +1,6 @@
+# RQ1 control: the Spiking Mamba block with time-invariant dt, B, C (same code path, same widths).
+defaults:
+  - configs/model/spiking_mamba.yaml
+model:
+  name: spiking_ssm_nonselective
+  selective: false

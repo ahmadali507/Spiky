@@ -1,0 +1,21 @@
+# Stage 1 (standalone, per-packet CE + halting BCE) of the spiking student on the synthetic probe set.
+#   python -m spiky.train.train_teacher configs/train/student_synthetic.yaml
+#   python -m spiky.train.train_teacher configs/train/student_synthetic.yaml model.name=spiking_ssm_nonselective model.selective=false name=nonselective_synthetic
+# Real data: swap the data block only, e.g. data.dir=data/processed/edge_iiotset name=student_edge.
+defaults:
+  - configs/default.yaml
+  - configs/model/spiking_mamba.yaml
+  - configs/data/synthetic.yaml
+name: student_synthetic
+train:
+  epochs: 30
+  batch_size: 128
+  lr: 2.0e-3
+  weight_decay: 0.01
+  grad_clip: 1.0
+  one_cycle: true
+  num_workers: 0
+  class_weight_power: 0.5
+  time_weight_growth: 0.5
+  lambda_halt: 0.1
+  spike_rate_bounds: [0.02, 0.5]   # Stage 1 gate (plan Phase 3): per-layer rates must stay inside

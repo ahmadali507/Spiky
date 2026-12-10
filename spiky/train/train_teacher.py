@@ -21,6 +21,7 @@ from torch.utils.data import DataLoader
 from spiky.baselines.registry import build_model as registry_build
 from spiky.data import NPZFlowDataset, collate_flows
 from spiky.metrics.classification import prefix_metrics
+from spiky.metrics.spikes import SpikeRecorder
 from spiky.models.base import StreamingModel
 from spiky.train.losses import halting_bce, inverse_frequency_weights, per_packet_ce
 from spiky.train.targets import halting_targets
@@ -38,24 +39,49 @@ def build_model(cfg, num_classes: int) -> StreamingModel:
 
 @torch.no_grad()
 def evaluate(model, loader, device, num_classes: int) -> dict[str, float]:
+    """Prefix metrics on a split; for a spiking model also the spike rate per spiking module
+    (`spike_rate/<module>`) and the mean (`spike_rate`), which the Stage 1 gate reads."""
     model.eval()
     logits, lengths, labels = [], [], []
-    for batch in loader:
-        batch = batch.to(device)
-        out = model(batch)
-        # pad every batch's time axis to L_MAX so they can be concatenated
-        L = out.logits.shape[1]
-        pad = torch.zeros(out.logits.shape[0], 64 - L, num_classes, device=device)
-        logits.append(torch.cat([out.logits, pad], 1))
-        lengths.append(batch.length)
-        labels.append(batch.label)
-    return prefix_metrics(torch.cat(logits), torch.cat(lengths), torch.cat(labels), num_classes)
+    spiking = bool(model.spiking_modules())
+    spikes, numel = {}, {}                      # per module, summed over batches (batch sizes differ)
+    with SpikeRecorder(model) as rec:
+        for batch in loader:
+            batch = batch.to(device, non_blocking=True)
+            rec.reset()
+            out = model(batch)
+            for name, r in rec.summary().items():
+                spikes[name] = spikes.get(name, 0.0) + r["spikes"]
+                numel[name] = numel.get(name, 0) + r["numel"]
+            # pad every batch's time axis to L_MAX so they can be concatenated
+            L = out.logits.shape[1]
+            pad = torch.zeros(out.logits.shape[0], 64 - L, num_classes, device=device)
+            logits.append(torch.cat([out.logits, pad], 1))
+            lengths.append(batch.length)
+            labels.append(batch.label)
+    metrics = prefix_metrics(torch.cat(logits), torch.cat(lengths), torch.cat(labels), num_classes)
+    if spiking and numel:
+        metrics["spike_rate"] = sum(spikes.values()) / max(1, sum(numel.values()))
+        for name in spikes:
+            metrics[f"spike_rate/{name}"] = spikes[name] / max(1, numel[name])
+    return metrics
+
+
+def spike_rate_gate(metrics: dict[str, float], bounds) -> list[str]:
+    """Names of spiking modules (encoder excluded) whose rate is outside [lo, hi]; empty = gate passes."""
+    if not bounds:
+        return []
+    lo, hi = float(bounds[0]), float(bounds[1])
+    return [k.split("/", 1)[1] for k, v in metrics.items()
+            if k.startswith("spike_rate/") and not k.endswith("encoder") and not (lo <= v <= hi)]
 
 
 def main(argv: list[str]) -> dict[str, float]:
     cfg = load_config(argv[0], argv[1:])
     seed_everything(cfg.seed)
     device = torch.device(cfg.device if torch.cuda.is_available() or cfg.device == "cpu" else "cpu")
+    if cfg.device != "cpu" and device.type == "cpu":
+        print(f"[train] WARNING: device {cfg.device!r} requested but CUDA is not available; running on CPU")
     data_dir = Path(cfg.data.dir)
     train_ds = NPZFlowDataset(data_dir / "train.npz", cfg.data.label_key)
     val_ds = NPZFlowDataset(data_dir / "val.npz", cfg.data.label_key)
@@ -64,7 +90,8 @@ def main(argv: list[str]) -> dict[str, float]:
     g = torch.Generator().manual_seed(cfg.seed)
     mk = lambda ds, shuffle: DataLoader(ds, batch_size=cfg.train.batch_size, shuffle=shuffle,  # noqa: E731
                                         collate_fn=collate_flows, num_workers=cfg.train.num_workers,
-                                        worker_init_fn=worker_init_fn, generator=g)
+                                        worker_init_fn=worker_init_fn, generator=g,
+                                        pin_memory=device.type == "cuda")
     train_dl, val_dl, test_dl = mk(train_ds, True), mk(val_ds, False), mk(test_ds, False)
 
     model = build_model(cfg, num_classes).to(device)
@@ -76,15 +103,17 @@ def main(argv: list[str]) -> dict[str, float]:
                                                 pct_start=0.1) if cfg.train.one_cycle else None
     run_dir = Path(cfg.run_dir) / cfg.name
     logger = RunLogger(run_dir, OmegaConf.to_container(cfg, resolve=True), cfg.track.wandb, run_name=cfg.name)
+    dev_name = torch.cuda.get_device_name(device) if device.type == "cuda" else "cpu"
     print(f"[train] {cfg.name}: {n_params:,} params, {len(train_ds)} train flows, "
-          f"{num_classes} classes, device {device}")
+          f"{num_classes} classes, device {device} ({dev_name})")
+    rate_bounds = cfg.train.get("spike_rate_bounds", None)
 
     best, best_state, step = -1.0, None, 0
     for epoch in range(cfg.train.epochs):
         model.train()
         t0, tot, n = time.time(), 0.0, 0
         for batch in train_dl:
-            batch = batch.to(device)
+            batch = batch.to(device, non_blocking=True)
             mask = batch.mask()
             out = model(batch)
             loss_ce = per_packet_ce(out.logits, batch.label, mask, class_w, cfg.train.time_weight_growth)
@@ -104,8 +133,12 @@ def main(argv: list[str]) -> dict[str, float]:
         row = {"epoch": epoch, "train_loss": tot / n, "epoch_s": time.time() - t0,
                **{f"val/{k}": v for k, v in val.items()}}
         logger.log(row, step=step)
+        extra = f" spikes {val['spike_rate']:.3f}" if "spike_rate" in val else ""
+        outside = spike_rate_gate(val, rate_bounds)
+        if outside:
+            extra += f" GATE: {len(outside)} module(s) outside {list(rate_bounds)}: {outside[:3]}"
         print(f"  epoch {epoch:3d} loss {tot / n:.4f} val acc {val['acc']:.3f} f1 {val['macro_f1']:.3f} "
-              f"f1@1 {val['macro_f1@1']:.3f} f1@8 {val['macro_f1@8']:.3f} ({row['epoch_s']:.1f}s)")
+              f"f1@1 {val['macro_f1@1']:.3f} f1@8 {val['macro_f1@8']:.3f} ({row['epoch_s']:.1f}s){extra}")
         if val["macro_f1"] > best:
             best = val["macro_f1"]
             best_state = {k: v.detach().clone() for k, v in model.state_dict().items()}
@@ -116,7 +149,10 @@ def main(argv: list[str]) -> dict[str, float]:
     model.load_state_dict(best_state)
     test = evaluate(model, test_dl, device, num_classes)
     logger.log({f"test/{k}": v for k, v in test.items()}, step=step)
-    print("[test] " + " ".join(f"{k}={v:.3f}" for k, v in test.items()))
+    print("[test] " + " ".join(f"{k}={v:.3f}" for k, v in test.items() if "/" not in k))
+    outside = spike_rate_gate(test, rate_bounds)
+    if rate_bounds:
+        print(f"[gate] spike rates in {list(rate_bounds)}: " + ("PASS" if not outside else f"FAIL {outside}"))
     logger.close()
     return test
 

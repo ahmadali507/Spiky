@@ -37,8 +37,8 @@ def register(name: str, owner: str, purpose: str, implemented: bool = True):
 
 def _ensure_loaded() -> None:
     # importing the modules runs their @register decorators
-    for mod in ("spiky.models.mamba.teacher", "spiky.baselines.cnn_lstm", "spiky.baselines.transformer",
-                "spiky.baselines.snn"):
+    for mod in ("spiky.models.mamba.teacher", "spiky.models.spiking.model", "spiky.baselines.cnn_lstm",
+                "spiky.baselines.transformer", "spiky.baselines.snn"):
         importlib.import_module(mod)
 
 
