@@ -38,6 +38,7 @@ from spiky.baselines.results import collect, render, summary_json, write_results
 from spiky.baselines.search import load_search_config, run_search, sample, search_space, trial_params, write_tuned
 from spiky.baselines.xgboost_prefix import N_FEATURES, fast_macro_f1, feature_names, prefix_statistics
 from spiky.data.contract import L_MAX, Batch
+from spiky.data.dataset import load_meta
 from spiky.data.synthetic import generate_flows, stack_flows, write_dataset
 from spiky.deploy.export_onnx import flatten_state
 from spiky.metrics.classification import macro_f1
@@ -241,7 +242,9 @@ def test_prefix_statistics_never_read_past_k():
 def test_fast_macro_f1_is_the_project_metric():
     rng = np.random.default_rng(0)
     y, p = rng.integers(0, 5, 500), rng.integers(0, 4, 500)
-    assert fast_macro_f1(y, p, 7) == pytest.approx(macro_f1(y, p, 7))         # classes 5, 6 absent: count as 0
+    assert fast_macro_f1(y, p, 7) == pytest.approx(macro_f1(y, p, 7))         # classes 5, 6 absent: left out
+    assert macro_f1(y, p, 7) == pytest.approx(macro_f1(y, p, 5))
+    assert macro_f1(np.array([0, 1]), np.array([0, 2]), 3) == pytest.approx((1 + 0 + 0) / 3)  # predicted-absent counts
 
 
 def test_xgboost_fit_predict_outputs_and_roundtrip(tmp_path):
@@ -382,9 +385,29 @@ def test_run_grid_skips_missing_data_and_records_failures(tiny_dataset, tmp_path
     assert res[0]["status"] == "failed" and "no_such_option" in res[0]["reason"]
     assert (tmp_path / "synthetic" / "cnn_lstm" / "seed0" / "error.txt").exists()
     assert not (tmp_path / "synthetic" / "cnn_lstm" / "seed0" / "result.json").exists()
-    with pytest.raises(NotImplementedError, match="fine labels"):
-        run_job(Job("cnn_lstm", "synthetic", 0), run_root=tmp_path, tuned_dir=None,
-                overrides={"data.dir": str(tiny_dataset), "data.label_key": "shared_label"})
+
+
+def test_shared_label_job_trains_and_scores_the_shared_classes(tiny_dataset, tmp_path, monkeypatch):
+    """RQ4 runs go through the same runner: shared labels (-1 flows left out), the configured input view,
+    weighted metrics next to the plain ones, and a cross-dataset test on every other built dataset."""
+    import spiky.baselines.experiment as experiment
+
+    other = tmp_path / "other_shards"
+    write_dataset(other, n_flows=300, seed=7)
+    (tmp_path / "cross_target.yaml").write_text(f"data:\n  dir: {other.as_posix()}\n", encoding="utf-8")
+    real = experiment.data_config_path
+    monkeypatch.setattr(experiment, "data_config_path",
+                        lambda ds: tmp_path / "cross_target.yaml" if ds == "cross_target" else real(ds))
+    over = {"data.dir": str(tiny_dataset), "data.label_key": "shared_label", "device": "cpu", "train.epochs": 1,
+            "train.batch_size": 64, "baseline.cross_datasets": ["cross_target", "not_a_dataset"]}
+    r = run_job(Job("cnn_lstm", "synthetic", 0), run_root=tmp_path, tuned_dir=None, overrides=over,
+                eval_splits=("test",))
+    assert r["status"] == "done" and r["label_key"] == "shared_label" and r["shortcut_features"] == "relative"
+    assert 0.0 <= r["test"]["macro_f1"] <= 1.0 and "weighted_macro_f1" in r["test"]
+    assert set(r) >= {"cross_cross_target"} and "not_a_dataset" not in json.dumps(r)
+    assert 0.0 <= r["cross_cross_target"]["macro_f1"] <= 1.0
+    ev = json.loads((tmp_path / "synthetic" / "cnn_lstm" / "seed0" / "eval_test.json").read_text(encoding="utf-8"))
+    assert set(ev["per_class_f1"]) == set(load_meta(tiny_dataset / "meta.json")["shared_classes"])
 
 
 # ---- random search --------------------------------------------------------------------------------

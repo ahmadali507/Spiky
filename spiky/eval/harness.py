@@ -80,11 +80,15 @@ def auprc(outputs: Outputs, num_classes: int, class_names: list[str] | None = No
 
 
 def evaluate(outputs: Outputs, num_classes: int, class_names: list[str] | None = None,
-             taus=DEFAULT_TAUS, ks=K_SWEEP) -> dict:
-    """All RQ1/RQ2 numbers for one (model, dataset, seed) from one pass of outputs."""
+             taus=DEFAULT_TAUS, ks=K_SWEEP, weights=None) -> dict:
+    """All RQ1/RQ2 numbers for one (model, dataset, seed) from one pass of outputs. `weights` (the
+    shards' per-flow natural-proportion `weight`, in output order) adds `full_weighted`: the same
+    numbers at natural class proportions, which the capped val/test splits do not have."""
     o = outputs
     res: dict = {"n_flows": o.n}
     res["full"] = prefix_metrics(o.logits, o.length, o.label, num_classes)
+    if weights is not None:
+        res["full_weighted"] = prefix_metrics(o.logits, o.length, o.label, num_classes, sample_weight=weights)
     pcf = per_class_f1(o.logits, o.length, o.label, num_classes)
     names = class_names or [str(i) for i in range(num_classes)]
     res["per_class_f1"] = {names[i]: float(pcf[i]) for i in range(num_classes)}

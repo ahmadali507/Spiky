@@ -6,6 +6,7 @@
     python scripts/baselines/run_baselines.py --models cnn_lstm snn --datasets edge_iiotset --seeds 0 1
     python scripts/baselines/run_baselines.py --with-reference # also the Mamba teacher and the fixed first-k Mamba
     python scripts/baselines/run_baselines.py --dry-run        # list the jobs and what is already done
+    python scripts/baselines/run_baselines.py --label-key shared_label   # RQ4: shared taxonomy, cross-dataset tests
 
 Every job writes runs/baselines/<dataset>/<model>/seed<k>/ and is skipped when its result.json is
 already there, so the command can be stopped and started again and picks up where it was. A dataset
@@ -95,6 +96,9 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--force", action="store_true", help="rerun jobs that are already done")
     ap.add_argument("--fail-fast", action="store_true", help="stop at the first failing job")
     ap.add_argument("--reference", help="reference model for the paired t-test table")
+    ap.add_argument("--label-key", default="label", choices=("label", "shared_label"),
+                    help="shared_label: train on the shared six-class taxonomy and also test on every other built "
+                         "dataset (re-scaled to the training statistics); results go to <run_root>_shared")
     a = ap.parse_args(argv)
     sys.stdout.reconfigure(line_buffering=True)      # progress shows up at once in a redirected log
 
@@ -103,8 +107,10 @@ def main(argv: list[str]) -> int:
     models = a.models or (list(b.models) + (list(b.reference_models) if a.with_reference else []))
     datasets = a.datasets or list(smoke.get("datasets", b.datasets))
     seeds = a.seeds or list(smoke.get("seeds", b.seeds))
-    run_root = a.run_root or smoke.get("run_root", b.run_root)
+    run_root = a.run_root or smoke.get("run_root", b.run_root) + ("_shared" if a.label_key == "shared_label" else "")
     overrides = {**dict(smoke.get("overrides", {})), **_flat(a.set)}
+    if a.label_key == "shared_label":
+        overrides["data.label_key"] = "shared_label"
     model_overrides = {XGBOOST: dict(smoke.get("xgboost_overrides", {}))}
     if "synthetic" in datasets:
         ensure_synthetic(load_config("configs/data/synthetic.yaml").data.dir)

@@ -20,6 +20,7 @@ from torch.utils.data import DataLoader
 
 from spiky.baselines.registry import build_model as registry_build
 from spiky.data import NPZFlowDataset, collate_flows
+from spiky.data.dataset import load_meta
 from spiky.metrics.classification import prefix_metrics
 from spiky.metrics.spikes import SpikeRecorder
 from spiky.models.base import StreamingModel
@@ -28,6 +29,23 @@ from spiky.train.targets import halting_targets
 from spiky.utils.config import load_config
 from spiky.utils.logging import RunLogger
 from spiky.utils.seed import seed_everything, worker_init_fn
+
+
+def data_view(cfg) -> str:
+    """The shortcut-feature view every model of a run sees (configs/default.yaml `data.shortcut_features`;
+    "keep" for configs and checkpoints from before it existed)."""
+    return str(cfg.get("data", {}).get("shortcut_features", "keep") or "keep")
+
+
+def num_classes_of(data_dir: Path, label_key: str, seen: int) -> int:
+    """Class count from the dataset's meta.json (fine or shared list), so the head does not depend on which
+    classes a split happens to contain; `seen` (max label + 1) when there is no meta."""
+    meta_path = Path(data_dir) / "meta.json"
+    if not meta_path.exists():
+        return seen
+    meta = load_meta(meta_path)
+    names = meta.get("shared_classes" if label_key == "shared_label" else "fine_classes")
+    return max(len(names), seen) if names else seen
 
 
 def build_model(cfg, num_classes: int) -> StreamingModel:
@@ -83,10 +101,12 @@ def main(argv: list[str]) -> dict[str, float]:
     if cfg.device != "cpu" and device.type == "cpu":
         print(f"[train] WARNING: device {cfg.device!r} requested but CUDA is not available; running on CPU")
     data_dir = Path(cfg.data.dir)
-    train_ds = NPZFlowDataset(data_dir / "train.npz", cfg.data.label_key)
-    val_ds = NPZFlowDataset(data_dir / "val.npz", cfg.data.label_key)
-    test_ds = NPZFlowDataset(data_dir / "test.npz", cfg.data.label_key)
-    num_classes = max(train_ds.num_classes, val_ds.num_classes, test_ds.num_classes)
+    view = data_view(cfg)
+    train_ds = NPZFlowDataset(data_dir / "train.npz", cfg.data.label_key, view)
+    val_ds = NPZFlowDataset(data_dir / "val.npz", cfg.data.label_key, view)
+    test_ds = NPZFlowDataset(data_dir / "test.npz", cfg.data.label_key, view)
+    num_classes = num_classes_of(data_dir, cfg.data.label_key,
+                                 max(train_ds.num_classes, val_ds.num_classes, test_ds.num_classes))
     g = torch.Generator().manual_seed(cfg.seed)
     mk = lambda ds, shuffle: DataLoader(ds, batch_size=cfg.train.batch_size, shuffle=shuffle,  # noqa: E731
                                         collate_fn=collate_flows, num_workers=cfg.train.num_workers,
@@ -105,7 +125,7 @@ def main(argv: list[str]) -> dict[str, float]:
     logger = RunLogger(run_dir, OmegaConf.to_container(cfg, resolve=True), cfg.track.wandb, run_name=cfg.name)
     dev_name = torch.cuda.get_device_name(device) if device.type == "cuda" else "cpu"
     print(f"[train] {cfg.name}: {n_params:,} params, {len(train_ds)} train flows, "
-          f"{num_classes} classes, device {device} ({dev_name})")
+          f"{num_classes} classes ({cfg.data.label_key}), TTL/window {view}, device {device} ({dev_name})")
     rate_bounds = cfg.train.get("spike_rate_bounds", None)
 
     best, best_state, step = -1.0, None, 0

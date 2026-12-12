@@ -6,3 +6,8 @@ name: default
 track:
   wandb: false
   project: spiky
+data:
+  # How every model sees TTL and TCP window (ADR 0008): keep | drop | relative. "relative" (each packet's
+  # value minus the first packet's of the same direction) keeps in-flow changes and drops the host-OS level
+  # that names the testbeds' attacker machines; it scored best on unseen data in the tree probe.
+  shortcut_features: relative

@@ -81,13 +81,14 @@ def feature_names() -> list[str]:
 
 
 def fast_macro_f1(y_true: np.ndarray, y_pred: np.ndarray, num_classes: int) -> float:
-    """Macro-F1 over all `num_classes` classes (a class with no support and no predictions counts 0),
-    i.e. `spiky.metrics.classification.macro_f1`, from one bincount: cheap enough for every boosting round."""
+    """Macro-F1 over the classes present in the truth or the predictions, i.e.
+    `spiky.metrics.classification.macro_f1`, from one bincount: cheap enough for every boosting round."""
     cm = np.bincount(np.asarray(y_true, dtype=np.int64) * num_classes + np.asarray(y_pred, dtype=np.int64),
                      minlength=num_classes * num_classes).reshape(num_classes, num_classes)
     tp = np.diag(cm).astype(np.float64)
     denom = cm.sum(0) + cm.sum(1)                                            # 2 tp + fp + fn
-    return float(np.where(denom > 0, 2 * tp / np.maximum(denom, 1), 0.0).mean())
+    present = denom > 0                                                      # in truth or predictions
+    return float((2 * tp[present] / denom[present]).mean()) if present.any() else 0.0
 
 
 def _key(k: int | None) -> str:

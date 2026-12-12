@@ -27,7 +27,8 @@ that `step` calls, so the two paths agree by construction. ADR 0005 records the 
 
 Flags (all in `configs/model/spiking_mamba.yaml`): `selective` (false = RQ1 control),
 `beta_form` (`naive` = the broken `u >> k`), `reset_on` (`state` = reset the SSM state),
-`spike_before_conv`, `use_bytes`, `level_every_packet`, `mask_shortcut_features`.
+`spike_before_conv`, `use_bytes`, `level_every_packet`, `mask_shortcut_features` (kept `false`: how TTL and
+window are seen is the data view `data.shortcut_features`, the same for every model, ADR 0008).
 
 ## Training
 

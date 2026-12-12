@@ -30,8 +30,9 @@ def main(argv: list[str]) -> dict:
     ap.add_argument("--batch-size", type=int, default=256)
     ap.add_argument("--device", default="cpu")
     a = ap.parse_args(argv)
-    model, name, _ = load_checkpoint(a.checkpoint, a.device)
-    dl = DataLoader(NPZFlowDataset(Path(a.data_dir) / f"{a.split}.npz"), batch_size=a.batch_size,
+    model, name, ck = load_checkpoint(a.checkpoint, a.device)
+    view = (ck.get("config") or {}).get("data", {}).get("shortcut_features", "keep")   # the model's input view
+    dl = DataLoader(NPZFlowDataset(Path(a.data_dir) / f"{a.split}.npz", shortcut=view), batch_size=a.batch_size,
                     collate_fn=collate_flows)
     with torch.no_grad(), OpCounter(model) as oc, SpikeRecorder(model) as sr:
         for batch in dl:

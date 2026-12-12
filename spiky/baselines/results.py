@@ -74,6 +74,11 @@ def aggregate(rows: list[dict], tau: str = "0.9") -> dict:
         add("acc", e["full"]["acc"])
         add("macro_f1", e["full"]["macro_f1"])
         add("macro_auprc", e.get("auprc", {}).get("macro"))
+        add("weighted_macro_f1", e.get("full_weighted", {}).get("macro_f1"))
+        for key, val in r.items():          # cross-dataset tests of a shared-label run (RQ4)
+            if key.startswith("cross_") and isinstance(val, dict):
+                add(f"{key}/macro_f1", val.get("macro_f1"))
+                add(f"{key}/weighted_macro_f1", val.get("weighted_macro_f1"))
         add("seconds", r.get("seconds"))
         add("size", r.get("n_params", r.get("n_trees")))
         for k in K_SWEEP:
@@ -97,13 +102,26 @@ def render(rows: list[dict], tau: str = "0.9", reference: str | None = None, tit
     models = _order({m for d in agg.values() for m in d}, (*BASELINES, *REFERENCE_MODELS))
     out = [f"# {title}", "",
            "Test split, best-validation checkpoint. Cells are mean ± sample std over seeds (number of seeds). "
-           "Macro-F1 averages over every class in the dataset's label map.", ""]
+           "Macro-F1 averages over the classes present in the test split (or predicted); weighted numbers use "
+           "the per-flow natural-proportion weights of the capped splits.", ""]
 
     out += ["## Full flow (RQ1)", ""]
-    for metric, label in (("macro_f1", "Macro-F1"), ("acc", "Accuracy"), ("macro_auprc", "Macro-AUPRC")):
+    for metric, label in (("macro_f1", "Macro-F1"), ("weighted_macro_f1", "Macro-F1 at natural proportions"),
+                          ("acc", "Accuracy"), ("macro_auprc", "Macro-AUPRC")):
         out += [f"**{label}**", "",
                 _table(["model", *datasets],
                        [[m, *[_cell(agg[d].get(m, {}).get(metric, [])) for d in datasets]] for m in models]), ""]
+
+    cross = sorted({k[: -len("/macro_f1")] for d in agg.values() for m in d.values() for k in m
+                    if k.startswith("cross_") and k.endswith("/macro_f1") and "weighted" not in k})
+    if cross:
+        cols = [(d, c) for d in datasets for c in cross if c != f"cross_{d}"
+                and any(agg[d][m].get(f"{c}/macro_f1") for m in agg[d])]
+        out += ["## Cross-dataset (RQ4): shared taxonomy, trained on the row's dataset, tested on another", "",
+                "Target re-scaled to the training statistics; scored on the classes the training split has.", "",
+                _table(["model", *[f"{d} -> {c[6:]}" for d, c in cols]],
+                       [[m, *[_cell(agg[d].get(m, {}).get(f"{c}/macro_f1", [])) for d, c in cols]] for m in models]),
+                ""]
 
     out += ["## Macro-F1 after k packets (RQ2)", ""]
     for d in datasets:

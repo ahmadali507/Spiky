@@ -88,13 +88,14 @@ def test_features_follow_the_contract(pcap):
     assert hdr[0, H["proto_tcp"]] == 1 and hdr[0, H["ttl"]] == 64 and hdr[0, H["ip_hdr_len"]] == 20
     assert hdr[3, H["payload_len"]] == len(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n")
     assert hdr[0, H["dport_class"]] == DP_WEB and hdr[1, H["dport_class"]] == 7  # reverse packet: ephemeral
-    # masked bytes: IP id/checksum/addresses and TCP ports/seq/ack/checksum are zero, TTL/proto/flags kept
+    # masked bytes: IP id/checksum/addresses and TCP ports/seq/ack/checksum are zero, proto/flags kept;
+    # TTL and window are zeroed too (schema v2): they stay in the header, where the shortcut mask reaches them
     p0 = raw[0]
-    assert p0[0] == 0x45 and p0[8] == 64 and p0[9] == 6
+    assert p0[0] == 0x45 and p0[8] == 0 and p0[9] == 6
     assert not p0[4:6].any() and not p0[10:20].any()
     assert not p0[20:24].any() and not p0[24:32].any() and not p0[36:38].any()
     assert p0[33] & 0x02  # SYN flag survives
-    assert p0[34:36].tobytes() == (1024).to_bytes(2, "big")  # window survives
+    assert not p0[34:36].any() and hdr[0, H["tcp_window"]] == 1024  # window: header only
     # payload bytes are visible after the 40-byte headers
     assert raw[3][40:44].tobytes() == b"GET "
 
@@ -182,3 +183,181 @@ def test_taxonomy_map():
     assert fine_to_shared_map("ton_iot", ["normal", "backdoor"]) == {"normal": "benign", "backdoor": "excluded"}
     with pytest.raises(KeyError):
         shared_index("cic_iot2023", "NotAClass")
+
+
+def _rec(l3: bytes, proto: str, sport: int = 0, dport: int = 0, ihl: int = 20):
+    from spiky.data.pcap.reader import PacketRecord
+    return PacketRecord(ts=0.0, wire_len=14 + len(l3), src_mac="", dst_mac="", proto=proto, src="a", dst="b",
+                        sport=sport, dport=dport, ip_hdr_len=ihl, l3=l3)
+
+
+def test_masking_v2_zeroes_clocks_counters_and_os_fields():
+    """Schema v2 (ADR 0007): host clocks/counters and the TTL/window shortcut fields never reach the bytes."""
+    from spiky.data.flows.features import masked_bytes
+    ip = bytearray(20)
+    ip[0], ip[8], ip[9] = 0x45, 128, 6
+    tcp = bytearray(32)
+    tcp[12] = (32 // 4) << 4                               # 12 bytes of options
+    tcp[14:16] = (29200).to_bytes(2, "big")
+    tcp[20:32] = bytes([1, 1, 8, 10]) + (123456).to_bytes(4, "big") + (654321).to_bytes(4, "big")  # NOP NOP TS
+    out = masked_bytes(_rec(bytes(ip) + bytes(tcp), "tcp"))
+    assert out[8] == 0 and out[9] == 6                     # TTL gone, protocol kept
+    assert not out[34:36].any()                            # window
+    assert list(out[40:44]) == [1, 1, 8, 10] and not out[44:52].any()   # TS values gone, option layout kept
+
+    ip[9] = 1
+    icmp = bytes([8, 0, 0xAB, 0xCD, 0x12, 0x34, 0x00, 0x07]) + b"payload!"
+    out = masked_bytes(_rec(bytes(ip) + icmp, "icmp"))
+    assert out[20] == 8 and not out[22:28].any() and out[28:36].tobytes() == b"payload!"
+
+    ip[9] = 17
+    udp = bytes([0, 53, 0x9C, 0x40, 0, 30, 0xEE, 0xEE]) + bytes([0xBE, 0xEF, 0x01, 0x00]) + b"\x00" * 8
+    out = masked_bytes(_rec(bytes(ip) + udp, "udp", sport=53, dport=40000))
+    assert not out[20:24].any() and not out[26:30].any() and out[30] == 0x01   # ports, csum, txid; flags kept
+
+    ip6 = bytearray(40)
+    ip6[0:4] = bytes([0x6A, 0xBC, 0xDE, 0xF1])            # version 6, traffic class, flow label
+    ip6[6], ip6[7] = 17, 64
+    out = masked_bytes(_rec(bytes(ip6) + bytes(8), "udp", ihl=40))
+    assert out[0] == 0x6A and out[1] == 0xB0 and not out[2:4].any() and out[7] == 0 and out[6] == 17
+
+
+def test_unique_time_blocked_split_shares_each_class_variety():
+    """ADR 0007: a flood repeating one sequence early must not push all later variants into val/test."""
+    from spiky.data.splits import split_sizes, unique_time_blocked_split
+    # group 0: sequence 1 repeated 1000x first, then 20 distinct variants; group 1: 3 distinct sequences
+    h = np.array([1] * 1000 + list(range(100, 120)) + [7, 8, 9], dtype=np.uint64)
+    ts = np.r_[np.arange(1000), 1000 + np.arange(20), np.arange(3)].astype(float)
+    g = np.array([0] * 1020 + [1] * 3)
+    s = unique_time_blocked_split(h, ts, g)
+    assert (s[:1000] == TRAIN).all()                                   # every repeat follows its sequence
+    n_tr, n_va, n_te = split_sizes(21)
+    assert (n_tr, n_va, n_te) == (15, 3, 3)
+    variants = s[1000:1020]
+    assert (variants[:14] == TRAIN).all() and (variants[14:17] == VAL).all() and (variants[17:] == TEST).all()
+    assert s[1020:].tolist() == [TRAIN, VAL, TEST]                      # 3 distinct -> one per split
+    assert split_sizes(2) == (2, 0, 0)
+    # forward in time inside a group: every train sequence first appears before any val one
+    assert ts[1000:1020][variants == TRAIN].max() < ts[1000:1020][variants == VAL].min()
+
+
+def test_dedup_keeps_a_sequence_in_its_earliest_split_only():
+    h = np.array([5, 5, 6, 6, 7, 7, 8], dtype=np.uint64)
+    split = np.array([TRAIN, VAL, VAL, TEST, TEST, TEST, VAL])
+    assert dedup_mask(h, split).tolist() == [True, False, True, False, True, False, True]
+    keep, cnt = dedup_mask(h, split, return_counts=True)
+    assert cnt.tolist() == [1, 0, 1, 0, 2, 0, 1]     # 5 seen in train: its val copy counts nowhere; 7 twice in test
+
+
+def test_renormalize_maps_one_datasets_scaling_onto_anothers():
+    """Cross-dataset (RQ4): B's shard re-expressed in A's train statistics equals normalizing B's raw with A's."""
+    from spiky.data.normalize import apply_normalizer, fit_normalizer, invert_normalizer, renormalize
+    rng = np.random.default_rng(0)
+    raw_a = np.abs(rng.normal(200, 50, (40, L_MAX, N_HEADER))).astype(np.float32)
+    raw_b = np.abs(rng.normal(900, 300, (30, L_MAX, N_HEADER))).astype(np.float32)
+    len_a, len_b = np.full(40, L_MAX), rng.integers(1, L_MAX + 1, 30)
+    raw_b[np.arange(L_MAX)[None, :] >= len_b[:, None]] = 0
+    sa, sb = fit_normalizer(raw_a, len_a), fit_normalizer(raw_b, len_b)
+    zb = apply_normalizer(raw_b, sb)
+    want = apply_normalizer(raw_b, sa)
+    want[np.arange(L_MAX)[None, :] >= len_b[:, None]] = 0
+    got = renormalize(zb.astype(np.float16), len_b, sb, sa)
+    valid = np.arange(L_MAX)[None, :] < len_b[:, None]
+    assert np.allclose(got[valid], want[valid], rtol=2e-2, atol=2e-2)     # float16 storage of zb
+    assert np.allclose(invert_normalizer(zb, sb)[valid], raw_b[valid], rtol=1e-4, atol=1e-2)
+    assert not got[~valid].any()
+
+
+def test_masking_reaches_icmp_errors_and_ipv6_extension_headers():
+    """Review findings: an ICMP error carries the offending datagram (addresses, IP ID, ports), and IPv6
+    extension headers move the transport header; neither may leak identifiers."""
+    from spiky.data.flows.features import masked_bytes
+
+    def ip4(proto, body, ttl=64, ident=0x1234, src=(10, 0, 0, 9), dst=(10, 0, 0, 2)):
+        h = bytearray(20)
+        h[0], h[2:4], h[4:6], h[8], h[9] = 0x45, (20 + len(body)).to_bytes(2, "big"), ident.to_bytes(2, "big"), ttl, proto
+        h[12:16], h[16:20] = bytes(src), bytes(dst)
+        return bytes(h) + body
+
+    probe = ip4(17, (40000).to_bytes(2, "big") + (161).to_bytes(2, "big") + b"\x00\x10\xAB\xCD", src=(10, 0, 0, 9))
+    err = ip4(1, bytes([3, 3, 0xEE, 0xEE, 0, 0, 0, 0]) + probe, src=(10, 0, 0, 2), dst=(10, 0, 0, 9))
+    out = masked_bytes(_rec(err, "icmp"))
+    inner = out[28:]
+    assert out[20] == 3 and out[21] == 3                              # type/code kept
+    assert inner[0] == 0x45 and inner[9] == 17                         # inner version/proto kept
+    assert not inner[4:6].any() and inner[8] == 0 and not inner[12:20].any()   # inner IP ID, TTL, addresses
+    assert not inner[20:24].any() and not inner[26:28].any()          # inner ports, checksum
+    assert bytes([10, 0, 0, 9]) not in out.tobytes()
+
+    # IPv6 + hop-by-hop (8 bytes) + TCP with a timestamp option
+    ip6 = bytearray(40)
+    ip6[0], ip6[6], ip6[7] = 0x60, 0, 64                              # next header 0 = hop-by-hop
+    ip6[8:40] = bytes(range(1, 33))
+    hbh = bytes([6, 0, 5, 2, 0, 0, 1, 0])                              # next = TCP, len 0 (8 bytes), router alert
+    tcp = bytearray(32)
+    tcp[0:4], tcp[4:12] = b"\x9c\x40\x00\x50", bytes(range(50, 58))
+    tcp[12], tcp[14:16] = (32 // 4) << 4, b"\x72\x10"
+    tcp[20:32] = bytes([1, 1, 8, 10]) + b"\x11\x22\x33\x44\x55\x66\x77\x88"
+    out = masked_bytes(_rec(bytes(ip6) + hbh + bytes(tcp), "tcp", ihl=40))
+    t = 48
+    assert not out[8:40].any() and out[40] == 6                        # addresses; ext next-header kept
+    assert not out[t:t + 12].any() and not out[t + 14:t + 18].any()   # ports, seq/ack, window, checksum
+    assert out[t + 12] == (32 // 4) << 4                               # data offset kept (options start past byte 64)
+
+    # ICMPv6 neighbour solicitation: target address and source link-layer option go
+    ns = bytearray(40)
+    ns[0], ns[6] = 0x60, 58
+    body = bytes([135, 0, 0xAA, 0xBB, 0, 0, 0, 0]) + bytes(range(100, 116))
+    out = masked_bytes(_rec(bytes(ns) + body, "other", ihl=40))
+    assert out[40] == 135 and not out[42:64].any()
+
+
+def test_tcp_timestamp_zeroing_stays_inside_the_header():
+    from spiky.data.flows.features import masked_bytes
+    ip = bytearray(20)
+    ip[0], ip[9] = 0x45, 6
+    tcp = bytearray(24)
+    tcp[12] = (24 // 4) << 4                                           # 4 option bytes only
+    tcp[20:24] = bytes([1, 1, 8, 40])                                  # TS option claiming 40 bytes: malformed
+    payload = b"GET /index.html"
+    out = masked_bytes(_rec(bytes(ip) + bytes(tcp) + payload, "tcp"))
+    assert out[44:44 + len(payload)].tobytes() == payload             # payload untouched
+
+
+def test_shortcut_views_relative_drop_keep():
+    """ADR 0008: TTL / window as stored, zeroed, or relative to the first packet of the same direction."""
+    from spiky.data.contract import HEADER_INDEX
+    from spiky.data.dataset import shortcut_view
+
+    T, W, D = HEADER_INDEX["ttl"], HEADER_INDEX["tcp_window"], HEADER_INDEX["direction"]
+    h = np.zeros((1, 5, N_HEADER), np.float16)
+    h[0, :4, D] = [1, 0, 1, 0]
+    h[0, :4, T] = [2.0, -1.0, 2.5, -1.0]           # forward 2.0 then 2.5; reverse -1.0 twice
+    h[0, :4, W] = [0.5, 1.0, 0.5, 3.0]
+    h[0, 4, T] = 9.0                                 # padding beyond length 4: untouched
+    length = np.array([4])
+    assert shortcut_view(h, length, "keep") is h
+    assert (shortcut_view(h, length, "drop")[0, :, [T, W]] == 0).all()
+    r = shortcut_view(h, length, "relative")
+    assert r.dtype == h.dtype
+    assert np.allclose(r[0, :4, T], [0, 0, 0.5, 0]) and np.allclose(r[0, :4, W], [0, 0, 0, 2.0])
+    assert r[0, 4, T] == 9.0 and np.array_equal(r[0, :, :T], h[0, :, :T])
+
+
+def test_load_shard_renormalize_and_select_labelled(tmp_path):
+    """Cross-dataset loading: re-scaled to another dataset's statistics before the view; shared-label
+    loading leaves out the flows outside the shared taxonomy (-1)."""
+    from spiky.data.dataset import NPZFlowDataset, load_meta, load_shard
+    from spiky.data.synthetic import write_dataset
+
+    write_dataset(tmp_path / "a", n_flows=200, seed=0)
+    write_dataset(tmp_path / "b", n_flows=200, seed=1)
+    own = load_shard(tmp_path / "a" / "test.npz")
+    same = load_shard(tmp_path / "a" / "test.npz", renormalize_to=load_meta(tmp_path / "a" / "meta.json")["normalization"])
+    assert np.allclose(own["header"].astype(np.float32), same["header"].astype(np.float32), atol=2e-2)
+    other = load_shard(tmp_path / "a" / "test.npz", renormalize_to=load_meta(tmp_path / "b" / "meta.json")["normalization"])
+    assert other["header"].shape == own["header"].shape
+    ds = NPZFlowDataset(tmp_path / "a" / "test.npz", "shared_label")
+    assert (ds.d["shared_label"] >= 0).all() and len(ds) == int((own["shared_label"] >= 0).sum())
+    assert len(ds.weights) == len(ds)
+

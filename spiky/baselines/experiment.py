@@ -33,19 +33,21 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import torch
 from omegaconf import DictConfig, OmegaConf
 from torch.utils.data import DataLoader
 
 from spiky.baselines.registry import all_models, build_model
 from spiky.data.contract import SCHEMA_VERSION
-from spiky.data.dataset import NPZFlowDataset, collate_flows, load_meta, load_shard
+from spiky.data.dataset import NPZFlowDataset, collate_flows, load_meta, load_shard, select_labelled
 from spiky.data.shards import SPLITS, validate_dataset
 from spiky.eval.harness import collect_outputs, evaluate
 from spiky.utils.checkpoint import load_checkpoint
 from spiky.utils.config import REPO_ROOT, load_config
 
 XGBOOST = "xgboost_prefix"
+CROSS_DATASETS = ("edge_iiotset", "ton_iot", "cic_iot2023")      # RQ4 targets, when their shards are built
 BASELINES = (XGBOOST, "cnn_lstm", "transformer", "snn")          # Person A's four (plan Section 8.1)
 REFERENCE_MODELS = ("mamba_teacher", "mamba_fixed_k")            # Person B's RQ1 anchor and RQ2 control
 # config file per model name when it is not configs/model/<name>.yaml
@@ -174,11 +176,13 @@ def _device(cfg: DictConfig) -> torch.device:
 
 
 def _git_commit() -> str | None:
+    """The code's commit: from git, or from the COMMIT file of a source snapshot (Kaggle runs, no .git)."""
     try:
         return subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=REPO_ROOT, capture_output=True,
                               text=True, timeout=10, check=True).stdout.strip() or None
     except Exception:
-        return None
+        snap = REPO_ROOT / "COMMIT"
+        return snap.read_text(encoding="utf-8").strip() or None if snap.exists() else None
 
 
 def _clean(run_dir: Path) -> None:
@@ -196,6 +200,51 @@ def _write_eval(run_dir: Path, split: str, res: dict, extra: dict) -> dict:
     return res
 
 
+def _view(cfg: DictConfig) -> str:
+    from spiky.train.train_teacher import data_view
+
+    return data_view(cfg)
+
+
+def _classes(data_dir: Path, label_key: str) -> list[str]:
+    meta = load_meta(data_dir / "meta.json")
+    return meta["shared_classes"] if label_key == "shared_label" else meta["fine_classes"]
+
+
+def eval_targets(cfg: DictConfig, eval_splits: tuple[str, ...]) -> list[tuple[str, Path, str, dict | None]]:
+    """(eval name, data dir, split, renormalize_to) for one job: its own dataset's splits, and with shared
+    labels the test split of every other dataset whose shards are built (the RQ4 cross-dataset protocol),
+    re-scaled to this job's training statistics. Cross targets are named `cross_<dataset>`."""
+    own = Path(cfg.data.dir)
+    out = [(split, own, split, None) for split in eval_splits]
+    if cfg.data.label_key == "shared_label":
+        stats = load_meta(own / "meta.json")["normalization"]
+        for ds in cfg.baseline.get("cross_datasets", None) or CROSS_DATASETS:
+            if ds == cfg.baseline.dataset or not data_config_path(ds).exists():
+                continue
+            d = repo_path(load_config(data_config_path(ds)).data.dir)
+            if dataset_status(d)[0]:
+                out.append((f"cross_{ds}", d, "test", stats))
+    return out
+
+
+def _source_classes(cfg: DictConfig) -> np.ndarray:
+    """Classes the job's training split has: a cross-dataset test is scored on those only."""
+    with np.load(Path(cfg.data.dir) / "train.npz") as z:
+        y = z[cfg.data.label_key]
+    return np.unique(y[y >= 0])
+
+
+def _restrict(outputs, weights: np.ndarray, classes: np.ndarray):
+    """Outputs (and weights) of the flows whose label is one of `classes`."""
+    from spiky.eval.harness import Outputs
+
+    keep = np.isin(outputs.label.numpy(), classes)
+    kt = torch.from_numpy(keep)
+    return Outputs(**{k: getattr(outputs, k)[kt] for k in ("logits", "p_halt", "length", "flow_len", "label",
+                                                           "shared_label")}), weights[keep]
+
+
 def _run_neural(cfg: DictConfig, run_dir: Path, eval_splits: tuple[str, ...], eval_cfg: dict) -> dict:
     from spiky.train import train_teacher
 
@@ -203,16 +252,21 @@ def _run_neural(cfg: DictConfig, run_dir: Path, eval_splits: tuple[str, ...], ev
     train_teacher.main([str(cfg_path)])
     device = _device(cfg)
     model, name, ck = load_checkpoint(run_dir / "best.pt", device)
-    data_dir, label_key = Path(cfg.data.dir), cfg.data.label_key
-    classes = load_meta(data_dir / "meta.json")["fine_classes"]
+    label_key, view = cfg.data.label_key, _view(cfg)
+    classes = _classes(Path(cfg.data.dir), label_key)
+    src_classes = _source_classes(cfg)
     evals = {}
-    for split in eval_splits:
-        dl = DataLoader(NPZFlowDataset(data_dir / f"{split}.npz", label_key), shuffle=False, collate_fn=collate_flows,
-                        batch_size=int(eval_cfg.get("batch_size", 512)))
+    for ename, ddir, split, renorm in eval_targets(cfg, eval_splits):
+        ds = NPZFlowDataset(ddir / f"{split}.npz", label_key, view, renorm)
+        dl = DataLoader(ds, shuffle=False, collate_fn=collate_flows, batch_size=int(eval_cfg.get("batch_size", 512)))
         outputs = collect_outputs(model, dl, device, label_key, use_step=bool(eval_cfg.get("use_step", False)))
-        evals[split] = _write_eval(run_dir, split, evaluate(outputs, len(classes), classes), {
+        weights = ds.weights
+        if renorm is not None:
+            outputs, weights = _restrict(outputs, weights, src_classes)
+        evals[ename] = _write_eval(run_dir, ename, evaluate(outputs, len(classes), classes, weights=weights), {
             "model": name, "checkpoint": str(run_dir / "best.pt"), "dataset": cfg.baseline.dataset,
-            "seed": int(cfg.seed), "via_step": bool(eval_cfg.get("use_step", False))})
+            "eval_dataset": load_meta(ddir / "meta.json")["dataset"], "label_key": label_key,
+            "shortcut_features": view, "seed": int(cfg.seed), "via_step": bool(eval_cfg.get("use_step", False))})
     return {"n_params": model.count_parameters(), "best_epoch": int(ck["epoch"]), "device": str(device),
             "val_macro_f1": float(ck["val"]["macro_f1"]), "evals": evals}
 
@@ -220,14 +274,15 @@ def _run_neural(cfg: DictConfig, run_dir: Path, eval_splits: tuple[str, ...], ev
 def _run_xgboost(cfg: DictConfig, run_dir: Path, eval_splits: tuple[str, ...]) -> dict:
     from spiky.baselines.xgboost_prefix import FULL, XGBoostPrefixBaseline
 
-    data_dir, label_key = Path(cfg.data.dir), cfg.data.label_key
-    classes = load_meta(data_dir / "meta.json")["fine_classes"]
+    data_dir, label_key, view = Path(cfg.data.dir), cfg.data.label_key, _view(cfg)
+    classes = _classes(data_dir, label_key)
     params = dict(OmegaConf.to_container(cfg.model, resolve=True))
     params.pop("name", None)
     device = "cuda" if _device(cfg).type == "cuda" else "cpu"
     model = XGBoostPrefixBaseline(len(classes), class_weight_power=float(cfg.train.class_weight_power),
                                   device=device, seed=int(cfg.seed), **params)
-    train, val = load_shard(data_dir / "train.npz"), load_shard(data_dir / "val.npz")
+    train = select_labelled(load_shard(data_dir / "train.npz", view), label_key)
+    val = select_labelled(load_shard(data_dir / "val.npz", view), label_key)
     print(f"[xgboost] {cfg.name}: {len(train['length']):,} train flows, {len(classes)} classes, "
           f"boosters for k = {[k if k is not None else FULL for k in model.ks]}, device {device}")
     info = model.fit(train["header"], train["raw_bytes"], train["length"], train[label_key],
@@ -235,11 +290,18 @@ def _run_xgboost(cfg: DictConfig, run_dir: Path, eval_splits: tuple[str, ...]) -
     del train
     model.save(run_dir)
     evals = {}
-    for split in eval_splits:
-        shard = val if split == "val" else load_shard(data_dir / f"{split}.npz")
-        evals[split] = _write_eval(run_dir, split, evaluate(model.outputs(shard, label_key), len(classes), classes), {
+    src_classes = _source_classes(cfg)
+    for ename, ddir, split, renorm in eval_targets(cfg, eval_splits):
+        shard = val if (ename == "val" and renorm is None) else select_labelled(
+            load_shard(ddir / f"{split}.npz", view, renorm), label_key)
+        outputs = model.outputs(shard, label_key)
+        weights = shard["weight"].astype(np.float64) if "weight" in shard else np.ones(len(shard["length"]))
+        if renorm is not None:
+            outputs, weights = _restrict(outputs, weights, src_classes)
+        evals[ename] = _write_eval(run_dir, ename, evaluate(outputs, len(classes), classes, weights=weights), {
             "model": XGBOOST, "checkpoint": str(run_dir / "xgboost_meta.json"), "dataset": cfg.baseline.dataset,
-            "seed": int(cfg.seed), "via_step": False})
+            "eval_dataset": load_meta(ddir / "meta.json")["dataset"], "label_key": label_key,
+            "shortcut_features": view, "seed": int(cfg.seed), "via_step": False})
     return {"n_trees": model.n_trees(), "device": model.params["device"],
             "val_macro_f1": info[FULL]["val_macro_f1"] if FULL in info else None, "evals": evals}
 
@@ -259,9 +321,8 @@ def run_job(job: Job, *, train_config: str | Path = DEFAULT_TRAIN_CONFIG, run_ro
     ready, why = dataset_status(cfg.data.dir)
     if not ready:
         raise DatasetNotReady(f"{job.dataset}: {why}")
-    if cfg.data.label_key != "label":
-        raise NotImplementedError("the baseline runner trains on fine labels (data.label_key=label); the shared-"
-                                  "taxonomy runs are the RQ4 cross-dataset protocol (spiky/eval/cross_dataset.py)")
+    if cfg.data.label_key not in ("label", "shared_label"):
+        raise ValueError(f"data.label_key must be label or shared_label, not {cfg.data.label_key!r}")
     _clean(run_dir)
     run_dir.mkdir(parents=True, exist_ok=True)
     (run_dir / "config.yaml").write_text(OmegaConf.to_yaml(cfg), encoding="utf-8")
@@ -275,7 +336,10 @@ def run_job(job: Job, *, train_config: str | Path = DEFAULT_TRAIN_CONFIG, run_ro
     result = {"model": job.model, "dataset": job.dataset, "seed": job.seed, "status": "done",
               "run_dir": str(run_dir), "seconds": round(time.time() - t0, 1), "commit": _git_commit(),
               "tuned_config": cfg.baseline.tuned_config, **out,
-              **{split: {**e["full"], "macro_auprc": e["auprc"]["macro"]} for split, e in evals.items()}}
+              "label_key": cfg.data.label_key, "shortcut_features": _view(cfg),
+              **{split: {**e["full"], "macro_auprc": e["auprc"]["macro"],
+                         **{f"weighted_{k}": v for k, v in e.get("full_weighted", {}).items()}}
+                 for split, e in evals.items()}}
     result_path.write_text(json.dumps(result, indent=2), encoding="utf-8")
     return result
 
