@@ -1,16 +1,24 @@
-# TON_IoT network captures with CSV-join labels (plan Phase 1, weeks 2-3).
+# TON_IoT network captures (plan Phase 1, weeks 2-3).
+# Labelling: CSV join when data/raw/ton_iot/processed/*.csv exist, else folder type + attacker range
+# 192.168.1.30-39 (spiky/data/labels/ton_iot.py). The audit's reasons table says which rule labelled each flow.
 data:
   name: ton_iot
   raw_dir: data/raw/ton_iot/pcap
+  interim_dir: data/interim/ton_iot
   out_dir: data/processed/ton_iot
   dir: data/processed/ton_iot
   label_key: label
   labeler:
-    processed_csv: data/raw/ton_iot/processed/Network_dataset.csv   # TODO(A): confirm file name
+    processed_csv: data/raw/ton_iot/processed   # folder of Processed_Network_dataset CSVs (Network_dataset_*.csv)
     window_s: 1.0
   idle_s: 120.0
   close_at_l_max: false
   fractions: [0.7, 0.15, 0.15]
+  split_by: unique                     # time-blocked per (recording, class) over distinct sequences (ADR 0007)
+  min_flows_per_split: 5               # a class with fewer distinct flows in any split is left out
   cap_per_class: 50000
+  eval_cap_per_class: 50000
+  reservoir_per_class: 25000           # per class per capture; most classes span many captures (normal spans all 64)
   audit_sample: 50
+  workers: 6
   max_captures: null

@@ -22,6 +22,16 @@ DTYPES = {
     "label": np.int16,
     "shared_label": np.int8,
 }
+# Optional per-flow arrays (schema v2). Loaders that only read DTYPES keys are unaffected.
+#   weight      occurrences the flow stands for x distinct flows of its (capture, class, split) / written
+#               (natural proportions, repeats included; ADR 0007)
+#   capture_id  index into meta["captures"]: for per-capture error analysis, never a model input
+#   weight_distinct  the same with each distinct sequence counted once (repeats inside the split ignored)
+OPTIONAL_DTYPES = {
+    "weight": np.float32,
+    "weight_distinct": np.float32,
+    "capture_id": np.int16,
+}
 
 
 def write_split(path: str | Path, arrays: dict[str, np.ndarray]) -> None:
@@ -29,6 +39,9 @@ def write_split(path: str | Path, arrays: dict[str, np.ndarray]) -> None:
     out = {}
     for key, dtype in DTYPES.items():
         out[key] = np.asarray(arrays[key]).astype(dtype)
+    for key, dtype in OPTIONAL_DTYPES.items():
+        if key in arrays:
+            out[key] = np.asarray(arrays[key]).astype(dtype)
     pad = np.arange(L_MAX)[None, :] >= out["length"][:, None]
     out["header"][pad] = 0
     out["raw_bytes"][pad] = 0
@@ -73,8 +86,11 @@ def validate_shard(path: str | Path, n_fine_classes: int | None = None) -> list[
         problems.append(f"header shape {d['header'].shape} != {(n, L_MAX, N_HEADER)}")
     if d["raw_bytes"].shape != (n, L_MAX, BYTES_PER_PACKET):
         problems.append(f"raw_bytes shape {d['raw_bytes'].shape} != {(n, L_MAX, BYTES_PER_PACKET)}")
-    if np.isnan(d["header"].astype(np.float32)).any():
+    hf = d["header"].astype(np.float32)
+    if np.isnan(hf).any():
         problems.append("NaN in header")
+    if np.isinf(hf).any():
+        problems.append("inf in header (float16 overflow: check the normalization std)")
     if n and (d["length"].min() < 1 or d["length"].max() > L_MAX):
         problems.append(f"length out of range [{d['length'].min()}, {d['length'].max()}]")
     if (d["flow_len"] < d["length"]).any():
@@ -88,6 +104,15 @@ def validate_shard(path: str | Path, n_fine_classes: int | None = None) -> list[
     pad = np.arange(L_MAX)[None, :] >= d["length"][:, None]
     if n and (d["header"][pad] != 0).any():
         problems.append("non-zero header values past length")
+    for key, dtype in OPTIONAL_DTYPES.items():
+        if key not in d:
+            continue
+        if d[key].dtype != dtype or d[key].shape != (n,):
+            problems.append(f"{key}: dtype {d[key].dtype} shape {d[key].shape}, contract says {np.dtype(dtype)} ({n},)")
+        elif key.startswith("weight") and n and (~np.isfinite(d[key]) | (d[key] < 1.0 - 1e-3)).any():
+            problems.append(f"{key} must be finite and >= 1 (natural / written)")
+        elif key == "capture_id" and n and d[key].min() < 0:
+            problems.append("negative capture_id")
     return problems
 
 

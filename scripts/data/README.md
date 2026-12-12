@@ -18,6 +18,11 @@ Then:
 ```bash
 python scripts/data/build_dataset.py configs/data/edge_iiotset.yaml   # -> data/processed/edge_iiotset + audit
 python scripts/data/validate_dataset.py data/processed/edge_iiotset   # the automated part of the Phase 1 gate
+python scripts/data/probe_shards.py                                   # tree probe: shortcuts, cross-dataset -> docs/reports/shard_probe.md
+python scripts/data/package_kaggle.py --kaggle-id <user>/spiky-nids-shards   # dist/kaggle/ for a private Kaggle dataset (guide 08)
 ```
 
-`build_dataset.py` stops at the first dataset-specific piece that is still marked `TODO(A)`.
+`build_dataset.py` extracts captures in parallel (`workers=`), caches each one under `data/interim/`, and
+only redoes new or changed captures on a re-run (`--stage extract` to stop before the shards). CIC-IoT2023
+still stops at its `TODO(A)` labeler. `organize_downloads.py --src D:/` files browser downloads of the TON_IoT
+share into `data/raw/ton_iot/pcap/<share folder>/` as they finish.

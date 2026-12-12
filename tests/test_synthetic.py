@@ -2,7 +2,7 @@ import json
 
 import numpy as np
 
-from spiky.data.contract import BYTES_PER_PACKET, L_MAX, N_HEADER, SHARED_CLASSES
+from spiky.data.contract import BYTES_PER_PACKET, L_MAX, N_HEADER, SCHEMA_VERSION, SHARED_CLASSES
 from spiky.data.dataset import NPZFlowDataset, collate_flows, load_shard
 from spiky.data.synthetic import CLASSES, generate_flows, write_dataset
 
@@ -37,7 +37,7 @@ def test_class_signatures():
 
 def test_write_dataset_contract(tmp_path):
     meta = write_dataset(tmp_path, n_flows=200, seed=0)
-    assert meta["schema_version"] == 1
+    assert meta["schema_version"] == SCHEMA_VERSION == 2
     assert meta["shared_classes"] == list(SHARED_CLASSES)
     assert json.loads((tmp_path / "meta.json").read_text())["n_flows"] == 200
     for split in ("train", "val", "test"):

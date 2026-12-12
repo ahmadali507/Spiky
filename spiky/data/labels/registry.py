@@ -19,7 +19,6 @@ def build(dataset: str, raw_dir: str | Path, **kwargs) -> tuple[Labeler, list[Ca
     if dataset == "ton_iot":
         from spiky.data.labels import ton_iot as m
 
-        labeler = m.TonIoTCsvJoinLabeler(kwargs["processed_csv"], kwargs.get("window_s", 1.0))
-        caps = [CaptureInfo(path=p, dataset="ton_iot") for p in sorted(Path(raw_dir).rglob("*.pcap"))]
-        return labeler, caps
+        return (m.build_labeler(kwargs["processed_csv"], kwargs.get("window_s", 1.0), kwargs.get("index_dir")),
+                m.captures(raw_dir))
     raise KeyError(f"unknown dataset {dataset!r}")

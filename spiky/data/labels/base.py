@@ -35,7 +35,7 @@ class LabelRecord:
 
     capture: str
     fine_label: str | None       # None == dropped
-    reason: str                  # e.g. "attacker endpoint", "benign capture", "no attacker endpoint", "csv match"
+    reason: str                  # e.g. "attacker endpoint", "benign capture", "csv match; ip-range agrees"
     endpoints: tuple[str, str]
     length: int
     flow_len: int

@@ -59,23 +59,25 @@ class Flow:
 
 # --------------------------------------------------------------------------- byte builders
 def _ip_header(total_len: int, ttl: int, proto: int, ihl: int = 20) -> bytes:
-    # version/IHL, TOS, total length, ID (masked), flags/frag, TTL, proto, checksum (masked), src, dst (masked)
+    # version/IHL, TOS, total length, ID (masked), flags/frag, TTL (masked: header feature only, schema v2),
+    # proto, checksum (masked), src, dst (masked). `ttl` is kept in the signature for the header feature.
+    del ttl
     b = bytearray(ihl)
     b[0] = 0x40 | (ihl // 4)
     b[2:4] = int(total_len).to_bytes(2, "big")
     b[6:8] = b"\x40\x00"
-    b[8] = ttl & 0xFF
     b[9] = proto
     return bytes(b)
 
 
 def _tcp_header(flags: int, window: int, opts: int = 0) -> bytes:
-    # ports (masked), seq/ack (masked), data offset+flags, window, checksum (masked), urgent, options
+    # ports (masked), seq/ack (masked), data offset+flags, window (masked: header feature only, schema v2),
+    # checksum (masked), urgent, options
+    del window
     hl = 20 + opts
     b = bytearray(hl)
     b[12] = (hl // 4) << 4
     b[13] = flags & 0x3F
-    b[14:16] = int(min(window, 65535)).to_bytes(2, "big")
     if opts:
         b[20:22] = b"\x02\x04"  # MSS option kind/len
         b[22:24] = (1460).to_bytes(2, "big")

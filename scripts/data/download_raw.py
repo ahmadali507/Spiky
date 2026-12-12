@@ -34,7 +34,7 @@ TON_IOT_PAGE = "https://research.unsw.edu.au/projects/toniot-datasets"
 TON_IOT_SHARE = ("https://unsw-my.sharepoint.com/:f:/g/personal/z5025758_ad_unsw_edu_au/"
                  "EvBTaetotpdGnW7rJQ8fCvYBh8063CNeY9W33MpRsarJaQ?e=yZlnxW")
 
-PCAP_MAGICS = {b"\xd4\xc3\xb2\xa1", b"\xa1\xb2\xc3\xd4", b"\x4d\x3c\xb2\xa1", b"\xa1\xb2\x3c\xd4",
+PCAP_MAGICS = {b"\xd4\xc3\xb2\xa1", b"\xa1\xb2\xc3\xd4", b"\x4d\x3c\xb2\xa1", b"\xa1\xb2\x3c\x4d",
                b"\x0a\x0d\x0d\x0a"}  # pcap LE/BE, nanosecond LE/BE, pcapng
 
 
@@ -121,18 +121,24 @@ def verify(name: str, root: Path) -> bool:
     zips = [p for p in root.rglob("*.zip")]
     good = [p for p in caps if is_capture(p)]
     bad = [p for p in caps if p not in good]
+    sys.path.insert(0, str(REPO))
+    from spiky.data.pcap import capture_integrity
+
+    cut = [(p, d) for p in good for ok, _, d in [capture_integrity(p)] if not ok]
     size = sum(p.stat().st_size for p in good) / 2**30
     print(f"[{name}] {len(good)} captures ({size:.2f} GB), {len(csvs)} csv, {len(zips)} zip still packed, "
-          f"{len(bad)} files with a bad magic number")
+          f"{len(bad)} files with a bad magic number, {len(cut)} truncated (download stopped early)")
     for p in bad[:10]:
         print(f"    bad: {p.relative_to(root)}")
+    for p, d in cut:
+        print(f"    TRUNCATED: {p.relative_to(root)}  ({d}) -> download it again")
     folders = sorted({p.parent.relative_to(root).as_posix() for p in good})
     for f in folders[:40]:
         n = sum(1 for p in good if p.parent.relative_to(root).as_posix() == f)
         print(f"    {f or '.'}: {n} capture(s)")
     if len(folders) > 40:
         print(f"    ... {len(folders) - 40} more folders")
-    return bool(good) and not bad
+    return bool(good) and not bad and not cut
 
 
 def main(argv: list[str]) -> int:

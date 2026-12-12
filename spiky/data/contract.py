@@ -20,7 +20,7 @@ from typing import Any
 import torch
 from torch import Tensor
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2   # v2: TTL, TCP window, host clocks/counters also zeroed in raw bytes (ADR 0007)
 L_MAX = 64              # packets per flow fed to the model (flow is closed at L_max)
 BYTES_PER_PACKET = 64   # masked bytes from the start of the IP / ARP header
 
