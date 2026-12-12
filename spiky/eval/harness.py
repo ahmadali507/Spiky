@@ -5,15 +5,17 @@ path is needed), so every model, including the baselines and the spiking student
 exactly the same code. `collect_outputs` is the single pass over a dataset; everything else is
 pure tensor arithmetic on its result and can be re-run without the model.
 
-Owner: Person A. Implemented: the per-model evaluation. Left to build (TODO(A)): the sweep over
-models x datasets x seeds that produces the paper tables (scripts/eval/run_harness.py has the shape).
+Owner: Person A. The sweep over models x datasets x seeds that fills the tables is
+scripts/baselines/run_baselines.py (any registered model) with scripts/baselines/make_tables.py.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
+import numpy as np
 import torch
+from sklearn.metrics import average_precision_score
 from torch import Tensor
 from torch.utils.data import DataLoader
 
@@ -57,6 +59,26 @@ def collect_outputs(model: StreamingModel, loader: DataLoader, device, label_key
     return Outputs(**{k: torch.cat(v) for k, v in parts.items()})
 
 
+def auprc(outputs: Outputs, num_classes: int, class_names: list[str] | None = None) -> dict:
+    """One-vs-rest average precision per class from the full-flow class probabilities (plan Phase 4,
+    RQ1). A class with no flow in the split, or with every flow in it, has no precision-recall curve:
+    it is reported as NaN and left out of the macro average."""
+    o = outputs
+    last = (o.length - 1).clamp_min(0)
+    probs = torch.softmax(o.logits[torch.arange(o.n), last].float(), dim=-1).numpy()
+    y = o.label.numpy()
+    names = class_names or [str(i) for i in range(num_classes)]
+    per_class = {}
+    for c in range(num_classes):
+        pos = y == c
+        if 0 < pos.sum() < len(y) and c < probs.shape[1]:
+            per_class[names[c]] = float(average_precision_score(pos, probs[:, c]))
+        else:
+            per_class[names[c]] = float("nan")
+    scored = [v for v in per_class.values() if not np.isnan(v)]
+    return {"macro": float(np.mean(scored)) if scored else float("nan"), "per_class": per_class}
+
+
 def evaluate(outputs: Outputs, num_classes: int, class_names: list[str] | None = None,
              taus=DEFAULT_TAUS, ks=K_SWEEP) -> dict:
     """All RQ1/RQ2 numbers for one (model, dataset, seed) from one pass of outputs."""
@@ -66,6 +88,7 @@ def evaluate(outputs: Outputs, num_classes: int, class_names: list[str] | None =
     pcf = per_class_f1(o.logits, o.length, o.label, num_classes)
     names = class_names or [str(i) for i in range(num_classes)]
     res["per_class_f1"] = {names[i]: float(pcf[i]) for i in range(num_classes)}
+    res["auprc"] = auprc(o, num_classes, names)
     res["fixed_k"] = fixed_k_curve(o.logits, o.length, o.label, num_classes, ks)
     res["halting"] = halting_sweep(o.logits, o.p_halt, o.length, o.label, num_classes, taus)
     res["length_buckets"] = {str(k): length_bucket_f1(o.logits, o.length, o.label, num_classes, k) for k in (1, 4, 8)}

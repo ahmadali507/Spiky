@@ -1,10 +1,11 @@
 # Attention baseline (plan Phase 2): 2 layers, d = 64, causal mask, KV cache at inference.
+# d_ff = 4 d: ~104K parameters in the blocks and positions (teacher blocks: ~131K).
 model:
   name: transformer
   d_model: 64
   n_layers: 2
   n_heads: 4
-  d_ff: 128
+  d_ff: 256
   dropout: 0.1
   use_header: true
   use_bytes: true

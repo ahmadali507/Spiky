@@ -1,8 +1,18 @@
-# Standard SNN baseline (plan Phase 2): recurrent LIF network on the same hybrid spike encoder.
+# Standard SNN baseline (plan Phase 2): recurrent LIF network on the student's hybrid spike encoder.
+# 2 layers of 128 recurrent LIF neurons: ~122K parameters (teacher blocks: ~131K).
 model:
   name: snn
   hidden: 128
   n_layers: 2
-  beta: 0.9
+  beta: 0.9                # membrane leak of the hidden LIFs
   threshold: 1.0
+  learn_thresholds: true
+  readout_beta: 0.9        # leak of the non-spiking readout trace
+  norm: true               # BatchNorm on the feed-forward current, statistics over valid packets
   dropout: 0.1
+  surrogate_alpha: 2.0
+  n_levels: 4              # encoder flags, same meaning as in configs/model/spiking_mamba.yaml
+  theta_init: 0.1
+  level_every_packet: false
+  use_bytes: true
+  mask_shortcut_features: false

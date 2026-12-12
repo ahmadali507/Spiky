@@ -3,8 +3,8 @@
     python scripts/eval/run_harness.py runs/teacher_synthetic/best.pt data/synthetic [--split test] [--step]
 
 The checkpoint's stored config picks the model class through the registry, so the same command
-works for the teacher, every baseline and the spiking student. TODO(A): the outer loop over
-models x datasets x seeds and the table rendering (spiky/eval/report.py) for the paper.
+works for the teacher, every baseline and the spiking student. The loop over models x datasets x
+seeds is scripts/baselines/run_baselines.py; the tables are scripts/baselines/make_tables.py.
 """
 
 from __future__ import annotations

@@ -234,7 +234,7 @@ classDiagram
         Δ B C frozen
     }
     class Baselines {
-        GRU, Transformer, SNN,
+        CNN-LSTM, Transformer, SNN,
         INT8 Mamba
     }
     StreamingModel <|-- MambaTeacher
@@ -251,7 +251,7 @@ classDiagram
 ```
 spiky/data/        contract, synthetic probe set, PCAP reader, flow builder, features, labels, splits, shards, taxonomy
 spiky/models/      the model contract, embedding, heads, the FP32 Mamba teacher, the spiking encoder / neurons / scan
-spiky/baselines/   model registry and the baseline models
+spiky/baselines/   model registry, the baseline models, the sweep runner, random search and result tables
 spiky/train/       losses, halting targets, the shared training loop
 spiky/metrics/     prefix metrics, halting sweeps, per-flow spike recording
 spiky/eval/        evaluation harness, statistics, zero-day and cross-dataset protocols, tables

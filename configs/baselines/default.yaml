@@ -1,0 +1,25 @@
+# The baseline sweep (plan Phase 2 and week 6): models x datasets x seeds.
+#   python scripts/baselines/run_baselines.py             # everything below, resumable
+#   python scripts/baselines/run_baselines.py --check     # is the data there, do the models build
+#   python scripts/baselines/run_baselines.py --smoke     # the whole chain on the synthetic probe set
+baselines:
+  models: [xgboost_prefix, cnn_lstm, transformer, snn]         # Person A's four
+  reference_models: [mamba_teacher, mamba_fixed_k]             # added by --with-reference (Person B's anchors)
+  datasets: [edge_iiotset, ton_iot, cic_iot2023]               # in the order the pipeline delivers them
+  seeds: [0, 1, 2, 3, 4]                                       # plan Section 5: 5-seed mean +- std
+  run_root: runs/baselines
+  train_config: configs/train/baseline.yaml
+  tuned_dir: configs/baselines/tuned
+  eval:
+    splits: [val, test]          # val is kept for the zero-day threshold and model selection audits
+    batch_size: 512
+    use_step: false              # true: evaluate through step() instead of forward() (slower, same numbers)
+  smoke:                         # --smoke: minutes on a laptop CPU, exercises every code path
+    datasets: [synthetic]
+    seeds: [0]
+    run_root: runs/baselines_smoke
+    overrides:
+      train.epochs: 2
+      train.batch_size: 64
+    xgboost_overrides:
+      model.n_estimators: 40

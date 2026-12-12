@@ -1,0 +1,18 @@
+# Training defaults for every gradient-trained baseline on the real datasets (plan Phase 2).
+# Not run on its own: scripts/baselines/run_baselines.py composes it with configs/model/<model>.yaml,
+# configs/data/<dataset>.yaml and, when the random search has written one, configs/baselines/tuned/<model>.yaml.
+# The loop is the shared one (spiky/train/train_teacher.py): per-packet CE + halting BCE, AdamW, one-cycle,
+# best checkpoint by validation macro-F1.
+defaults:
+  - configs/default.yaml
+train:
+  epochs: 20
+  batch_size: 256
+  lr: 2.0e-3
+  weight_decay: 0.01
+  grad_clip: 1.0
+  one_cycle: true
+  num_workers: 0
+  class_weight_power: 0.5      # also the sample weights of xgboost_prefix
+  time_weight_growth: 0.5
+  lambda_halt: 0.1

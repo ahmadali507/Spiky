@@ -7,6 +7,7 @@ and keeps logits, `p_halt`, lengths and labels; `evaluate` turns that into:
 |---|---|---|
 | `full` | accuracy, macro-F1, macro-F1@k for k ∈ {1,2,4,8,16,32,64} | RQ1, RQ2 |
 | `per_class_f1` | per class on the full flow | RQ1 |
+| `auprc` | one-vs-rest average precision per class on the full flow, and their macro average | RQ1 |
 | `fixed_k` | macro-F1 and mean packets when every flow is read for exactly k packets | RQ2 (H2c) |
 | `halting` | per τ: macro-F1 / accuracy at the alert, mean packets-to-alert, earliness ratio on 8+ packet flows | RQ2 |
 | `length_buckets` | macro-F1@k by stored-length bucket | RQ2 |
@@ -23,6 +24,12 @@ detection rate / FPR / AUPRC, family masks), `spiky/eval/cross_dataset.py` (the 
 shared-label filtering), `spiky/eval/report.py` (seed aggregation → mean ± std Markdown tables).
 Tests: `tests/test_eval.py`.
 
-**Open items (`TODO(A)`):** the sweep driver over models × datasets × seeds that writes the paper
-tables; the leave-one-family-out retraining loop for RQ4 (held-out family removed from train and
-val, `held_out_splits`); the 10%-target fine-tuning point for cross-dataset; AUPRC per class.
+**The sweep over models × datasets × seeds** is `scripts/baselines/run_baselines.py`: it trains any
+registered model (`--with-reference` adds the teacher and the fixed first-k Mamba), calls this harness
+on the best checkpoint and writes `eval_<split>.json` in the schema of `run_harness.py`;
+`scripts/baselines/make_tables.py` turns the files into seed mean ± std tables with an optional
+paired t-test (guide 03).
+
+**Open items (`TODO(A)`):** the leave-one-family-out retraining loop for RQ4 (held-out family removed
+from train and val, `held_out_splits`); the shared-taxonomy training runs and the 10%-target
+fine-tuning point for cross-dataset.

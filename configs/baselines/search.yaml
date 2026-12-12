@@ -1,0 +1,42 @@
+# Random hyper-parameter search, the same budget for every model (plan Phase 2):
+# "20 trials of random search on the CIC-IoT2023 validation split".
+#   python scripts/baselines/search_baselines.py                       # all four baselines
+#   python scripts/baselines/search_baselines.py --models transformer --trials 5 --dataset edge_iiotset
+# Trial 0 is the default config; the winner goes to configs/baselines/tuned/<model>.yaml.
+# Keys are dotted config paths. Distributions: choice, uniform, log_uniform, int.
+search:
+  dataset: cic_iot2023
+  trials: 20
+  seed: 0
+  epochs: 8                      # per trial; the final runs use configs/train/baseline.yaml (20)
+  run_root: runs/baselines_search
+  tuned_dir: configs/baselines/tuned
+  train_config: configs/train/baseline.yaml
+  common:                        # every gradient-trained model
+    train.lr: {log_uniform: [3.0e-4, 5.0e-3]}
+    train.weight_decay: {choice: [0.0, 0.01, 0.05]}
+  spaces:
+    # Sizes stay near the teacher's ~130K block parameters so the search tunes, it does not scale.
+    cnn_lstm:
+      model.dropout: {choice: [0.0, 0.1, 0.2]}
+      model.conv_kernel: {choice: [3, 5]}
+      model.conv_layers: {choice: [1, 2]}
+      model.conv_channels: {choice: [64, 96]}
+      model.lstm_hidden: {choice: [96, 128, 160]}
+    transformer:                 # the plan fixes 2 layers and d = 64
+      model.dropout: {choice: [0.0, 0.1, 0.2]}
+      model.n_heads: {choice: [2, 4, 8]}
+      model.d_ff: {choice: [128, 256, 384]}
+    snn:
+      model.dropout: {choice: [0.0, 0.1, 0.2]}
+      model.hidden: {choice: [96, 128, 160]}
+      model.beta: {choice: [0.8, 0.9, 0.95]}
+      model.readout_beta: {choice: [0.8, 0.9, 0.95]}
+      model.threshold: {choice: [0.5, 1.0]}
+    xgboost_prefix:              # compared on the full-flow booster; rounds are set by early stopping
+      model.max_depth: {choice: [4, 6, 8, 10]}
+      model.learning_rate: {log_uniform: [0.03, 0.3]}
+      model.subsample: {choice: [0.6, 0.8, 1.0]}
+      model.colsample_bytree: {choice: [0.6, 0.8, 1.0]}
+      model.min_child_weight: {choice: [1, 3, 10]}
+      model.reg_lambda: {log_uniform: [0.1, 10.0]}
