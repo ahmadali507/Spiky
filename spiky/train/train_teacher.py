@@ -5,7 +5,8 @@
 
 `model.name` selects the model from spiky/baselines/registry.py; the rest of the `model` block is
 its config. Writes runs/<name>/{config.json, metrics.jsonl, metrics.csv, best.pt, last.pt}.
-Stage 1 of the spiking student uses this loop unchanged; Stage 2 adds distillation terms.
+Stage 1 of the spiking student uses this loop unchanged; with `train.distill` set it runs Stage 2
+(teacher online, `spiky.train.distill`).
 """
 
 from __future__ import annotations
@@ -127,19 +128,29 @@ def main(argv: list[str]) -> dict[str, float]:
     print(f"[train] {cfg.name}: {n_params:,} params, {len(train_ds)} train flows, "
           f"{num_classes} classes ({cfg.data.label_key}), TTL/window {view}, device {device} ({dev_name})")
     rate_bounds = cfg.train.get("spike_rate_bounds", None)
+    distiller = None
+    if cfg.train.get("distill", None):                       # Stage 2 of the spiking student
+        from spiky.train.distill import Distiller
+        distiller = Distiller(cfg, model, device, view, num_classes, cfg.train.epochs, len(train_dl))
 
     best, best_state, step = -1.0, None, 0
     for epoch in range(cfg.train.epochs):
         model.train()
-        t0, tot, n = time.time(), 0.0, 0
+        t0, tot, n, tot_ce, parts_sum = time.time(), 0.0, 0, 0.0, {}
         for batch in train_dl:
             batch = batch.to(device, non_blocking=True)
             mask = batch.mask()
-            out = model(batch)
+            out = model(batch, return_states=True) if distiller and distiller.needs_states else model(batch)
             loss_ce = per_packet_ce(out.logits, batch.label, mask, class_w, cfg.train.time_weight_growth)
             tgt = halting_targets(out.logits, batch.label, mask)
             loss_halt = halting_bce(out.p_halt, tgt, mask)
             loss = loss_ce + cfg.train.lambda_halt * loss_halt
+            if distiller is not None:
+                extra, parts = distiller.loss(batch, out, mask, cfg.train.time_weight_growth)
+                loss = loss + extra
+                for k, v in parts.items():
+                    parts_sum[k] = parts_sum.get(k, 0.0) + v * batch.batch_size
+            tot_ce += loss_ce.detach().item() * batch.batch_size
             opt.zero_grad(set_to_none=True)
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.train.grad_clip)
@@ -150,8 +161,10 @@ def main(argv: list[str]) -> dict[str, float]:
             n += batch.batch_size
             step += 1
         val = evaluate(model, val_dl, device, num_classes)
-        row = {"epoch": epoch, "train_loss": tot / n, "epoch_s": time.time() - t0,
-               **{f"val/{k}": v for k, v in val.items()}}
+        row = {"epoch": epoch, "train_loss": tot / n, "train_ce": tot_ce / n, "epoch_s": time.time() - t0,
+               **{f"train_{k}": v / n for k, v in parts_sum.items()}, **{f"val/{k}": v for k, v in val.items()}}
+        if distiller is not None:
+            distiller.end_epoch(tot_ce / n)
         logger.log(row, step=step)
         extra = f" spikes {val['spike_rate']:.3f}" if "spike_rate" in val else ""
         outside = spike_rate_gate(val, rate_bounds)

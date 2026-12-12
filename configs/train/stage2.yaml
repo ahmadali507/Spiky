@@ -1,0 +1,20 @@
+# Stage 2 of the spiking student (plan Phase 3): distillation from the FP32 teacher + state alignment +
+# halting + sparsity, starting from the Stage 1 checkpoint. Same loop as Stage 1 and the baselines
+# (spiky/train/train_teacher.py); the distillation terms are spiky/train/distill.py.
+#   python scripts/baselines/run_baselines.py --config configs/baselines/stage2.yaml --no-tuned
+# Checkpoint paths are templates ({dataset}, {model}, {seed}) under train.distill.ckpt_root.
+defaults:
+  - configs/train/baseline.yaml
+train:
+  epochs: 20
+  lr: 1.0e-3                       # warm start from Stage 1: half the from-scratch peak
+  lambda_halt: 0.1                 # plan order of tuning: kd, state, halt, sparse
+  distill:
+    teacher_ckpt: runs/baselines/{dataset}/mamba_teacher/seed{seed}/best.pt
+    init_ckpt: runs/baselines/{dataset}/{model}/seed{seed}/best.pt   # the Stage 1 student of this model
+    ckpt_root: .
+    lambda_kd: 1.0
+    temperature: 2.0
+    lambda_state: 0.1
+    state_warmup_epochs: 2
+    lambda_sparse: 0.0

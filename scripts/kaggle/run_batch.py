@@ -116,21 +116,53 @@ def gpus() -> int:
     return int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else 0
 
 
-def worker(gpu: int, jobs: queue.Queue, results: list, extra: list[str]) -> None:
+def link_inputs(links: dict[str, str]) -> None:
+    """SRC/<name> -> the folder of the attached Kaggle dataset <slug> (e.g. checkpoints for Stage 2)."""
+    for name, slug in links.items():
+        hit = next((p for p in sorted(INPUT.rglob(slug)) if p.is_dir()), None)
+        if hit is None:
+            raise FileNotFoundError(f"input dataset {slug!r} not attached (needed as {name}/)")
+        try:
+            (SRC / name).symlink_to(hit, target_is_directory=True)
+        except OSError:
+            shutil.copytree(hit, SRC / name)
+        log(f"input {name} -> {hit}")
+
+
+def make_jobs(batch: dict) -> list[dict]:
+    """One job per (variant, label key, dataset, model). A variant is a named set of config overrides
+    (e.g. one lambda setting of the Stage 2 tuning) with its own run root, so its runs never collide."""
+    out = []
+    root = batch.get("run_root", "runs/baselines")
+    for v in batch.get("variants") or [{"tag": "", "set": []}]:
+        for key in batch["label_keys"]:
+            run_root = root + (f"/{v['tag']}" if v["tag"] else "") + ("_shared" if key == "shared_label" else "")
+            for ds in batch["datasets"]:
+                for model in batch["models"]:
+                    out.append({"name": "-".join(x for x in (v["tag"], key, ds, model) if x), "model": model,
+                                "ds": ds, "key": key, "seeds": batch["seeds"], "run_root": run_root,
+                                "set": [*batch.get("set", []), *v.get("set", [])],
+                                "cost": COST.get(model, 1.0) * SIZE.get(ds, 1.0) * len(batch["seeds"])})
+    return sorted(out, key=lambda j: -j["cost"])
+
+
+def worker(gpu: int, jobs: queue.Queue, results: list, config: str | None) -> None:
     while True:
         try:
-            model, ds, key, seeds = jobs.get_nowait()
+            job = jobs.get_nowait()
         except queue.Empty:
             return
-        name = f"{key}-{ds}-{model}"
+        name = job["name"]
         if (time.time() - T0) / 3600 > STOP_STARTING_AFTER_H:
             log(f"GPU{gpu} NOT STARTED {name}: past {STOP_STARTING_AFTER_H} h")
             results.append({"job": name, "status": "not started"})
             continue
         log(f"GPU{gpu} start {name}")
         t = time.time()
-        cmd = [sys.executable, "scripts/baselines/run_baselines.py", "--models", model, "--datasets", ds,
-               "--seeds", *map(str, seeds), "--label-key", key, "--no-tuned", *extra]
+        cmd = [sys.executable, "scripts/baselines/run_baselines.py", "--models", job["model"], "--datasets", job["ds"],
+               "--seeds", *map(str, job["seeds"]), "--label-key", job["key"], "--no-tuned",
+               "--run-root", job["run_root"], *(["--config", config] if config else []),
+               *(["--set", *job["set"]] if job["set"] else [])]
         env = {**ENV, "CUDA_VISIBLE_DEVICES": str(gpu)}
         with open(WORK / "logs" / f"{name}.log", "w", encoding="utf-8") as f:
             rc = subprocess.run(cmd, cwd=SRC, env=env, stdout=f, stderr=subprocess.STDOUT).returncode
@@ -145,33 +177,36 @@ def main() -> int:
     (WORK / "logs").mkdir(parents=True, exist_ok=True)
     batch = unpack_code()
     link_data(batch["datasets"])
+    link_inputs(batch.get("links", {}))
     install_missing()
     n = gpus()
     if n == 0:
         log("no GPU in this session: check the kernel's accelerator (GPU T4 x2) and the account's phone verification")
         return 2
-    todo = sorted(((m, d, k, batch["seeds"]) for k in batch["label_keys"] for d in batch["datasets"]
-                   for m in batch["models"]),
-                  key=lambda j: -COST.get(j[0], 1.0) * SIZE.get(j[1], 1.0) * len(j[3]))
-    log(f"{len(todo)} jobs on {n} GPU(s): " + ", ".join(f"{k}-{d}-{m}" for m, d, k, _ in todo))
+    todo = make_jobs(batch)
+    log(f"{len(todo)} jobs on {n} GPU(s): " + ", ".join(j["name"] for j in todo))
     jobs: queue.Queue = queue.Queue()
     for j in todo:
         jobs.put(j)
     results: list = []
-    extra = ["--set", *batch["set"]] if batch.get("set") else []
-    threads = [threading.Thread(target=worker, args=(g, jobs, results, extra)) for g in range(n)]
+    threads = [threading.Thread(target=worker, args=(g, jobs, results, batch.get("config"))) for g in range(n)]
     for t in threads:
         t.start()
     for t in threads:
         t.join()
 
-    for key in batch["label_keys"]:          # one table per label key over every finished run
-        root = "runs/baselines" + ("_shared" if key == "shared_label" else "")
+    for root in sorted({j["run_root"] for j in todo}):      # one table per run root over every finished run
         code = (f"from spiky.baselines.results import write_results; print(*write_results({root!r}, "
                 f"reference={batch.get('reference')!r})[:2])")
         r = subprocess.run([sys.executable, "-c", code], cwd=SRC, env=ENV, capture_output=True, text=True)
         log(f"tables {root}: {r.stdout.strip() or r.stderr.strip()[-300:]}")
     shutil.rmtree(SRC / "data" / "processed")          # the links only: inputs stay read-only, output stays small
+    for name in batch.get("links", {}):
+        link = SRC / name
+        if link.is_symlink():
+            link.unlink()
+        elif link.exists():
+            shutil.rmtree(link)
     with tarfile.open(WORK / "runs.tar.gz", "w:gz") as t:
         t.add(SRC / "runs", arcname="runs")
     bad = [r for r in results if r.get("rc", 1) != 0]

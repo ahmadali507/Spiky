@@ -1,0 +1,23 @@
+# Stage 2 runs (plan Phase 3) through the baseline runner, so they are evaluated and tabled like every
+# other model. The checkpoints of Stage 1 and of the teacher come from runs/baselines (see
+# configs/train/stage2.yaml); tuning runs override the lambdas and write to their own run roots.
+baselines:
+  models: [spiking_mamba, spiking_ssm_nonselective]
+  reference_models: []
+  datasets: [edge_iiotset]
+  seeds: [0]
+  run_root: runs/stage2
+  train_config: configs/train/stage2.yaml
+  tuned_dir: configs/baselines/tuned
+  eval:
+    splits: [val, test]
+    batch_size: 512
+    use_step: false
+  smoke:
+    datasets: [synthetic]
+    seeds: [0]
+    run_root: runs/stage2_smoke
+    overrides:
+      train.epochs: 2
+      train.batch_size: 64
+    xgboost_overrides: {}

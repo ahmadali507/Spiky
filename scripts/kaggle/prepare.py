@@ -43,6 +43,12 @@ def main() -> int:
     ap.add_argument("--label-keys", nargs="+", default=["label"], choices=("label", "shared_label"))
     ap.add_argument("--seeds", nargs="+", type=int, default=[0])
     ap.add_argument("--set", nargs="+", default=[], metavar="KEY=VALUE", help="config overrides for every job")
+    ap.add_argument("--config", default=None, help="baseline-runner config, e.g. configs/baselines/stage2.yaml")
+    ap.add_argument("--run-root", default=None, help="default: the config's run_root")
+    ap.add_argument("--variant", action="append", default=[], metavar="TAG:KEY=VALUE[,KEY=VALUE]",
+                    help="a named set of overrides (repeat for several, e.g. lambda settings of a tuning round)")
+    ap.add_argument("--link", action="append", default=[], metavar="NAME=SLUG",
+                    help="attach the private dataset <user>/SLUG and link it as NAME/ in the code tree")
     ap.add_argument("--reference", default="mamba_teacher", help="reference model of the paired-test table")
     ap.add_argument("--shards", default="spiky-nids-shards", help="slug of the shard dataset")
     ap.add_argument("--kernel", default="spiky-batch", help="slug of the kernel")
@@ -70,8 +76,18 @@ def main() -> int:
         info = tarfile.TarInfo("spiky/COMMIT")
         info.size = len(data)
         t.addfile(info, io.BytesIO(data))
+    sys.path.insert(0, str(ROOT))
+    from spiky.utils.config import load_config
+
+    bcfg = load_config(a.config or "configs/baselines/default.yaml").baselines
+    variants = []
+    for v in a.variant:
+        tag, _, kv = v.partition(":")
+        variants.append({"tag": tag, "set": [x for x in kv.split(",") if x]})
+    links = dict(x.split("=", 1) for x in a.link)
     batch = {"commit": commit, "models": a.models, "datasets": a.datasets, "label_keys": a.label_keys,
-             "seeds": a.seeds, "reference": a.reference, "set": a.set}
+             "seeds": a.seeds, "reference": a.reference, "set": a.set, "config": a.config,
+             "run_root": a.run_root or str(bcfg.run_root), "variants": variants, "links": links}
     (code / "batch.json").write_text(json.dumps(batch, indent=2) + "\n", encoding="utf-8")
     (code / "dataset-metadata.json").write_text(json.dumps({
         "title": "Spiky NIDS code snapshot", "id": f"{a.user}/spiky-code",
@@ -82,10 +98,10 @@ def main() -> int:
         "id": f"{a.user}/{a.kernel}", "title": a.kernel, "code_file": "run_batch.py", "language": "python",
         "kernel_type": "script", "is_private": True, "enable_gpu": True, "enable_internet": True,
         "machine_shape": "NvidiaTeslaT4",            # Kaggle's "GPU T4 x2"
-        "dataset_sources": [f"{a.user}/{a.shards}", f"{a.user}/spiky-code"],
+        "dataset_sources": [f"{a.user}/{a.shards}", f"{a.user}/spiky-code", *(f"{a.user}/{s}" for s in links.values())],
         "competition_sources": [], "kernel_sources": []}, indent=2) + "\n", encoding="utf-8")
 
-    n_jobs = len(a.models) * len(a.datasets) * len(a.label_keys)
+    n_jobs = len(a.models) * len(a.datasets) * len(a.label_keys) * max(1, len(variants))
     size = (code / "spiky-src.tar.gz").stat().st_size / 1e6
     print(f"commit {commit}: {len(files)} files ({size:.1f} MB) -> {code}\n"
           f"kernel {a.user}/{a.kernel} -> {kernel}\n"
