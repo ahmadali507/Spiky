@@ -95,3 +95,26 @@ def test_stage2_refuses_a_teacher_that_saw_another_input_view(tmp_path):
         run_job(Job("spiking_mamba", "synthetic", 0), train_config="configs/train/stage2.yaml",
                 run_root=tmp_path / "runs" / "stage2", tuned_dir=None, eval_splits=("val",),
                 overrides={**base, "train.distill.ckpt_root": str(tmp_path), "train.distill.init_ckpt": None})
+
+
+@pytest.mark.parametrize("total", [3, 4, 5, 6, 10, 14, 20, 1040])
+def test_one_cycle_warm_up_is_valid_for_short_runs(total):
+    """The shared loop's warm-up fraction keeps OneCycleLR's phases apart on tiny runs (smoke tests)."""
+    pct = min(0.5, max(0.1, 1.5 / max(1, total)))
+    opt = torch.optim.SGD([torch.zeros(1, requires_grad=True)], lr=1.0)
+    sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=1.0, total_steps=total, pct_start=pct)
+    for _ in range(total - 1):
+        opt.step()
+        sched.step()
+
+
+def test_train_student_smoke_entry_point(tmp_path, monkeypatch):
+    """`python -m spiky.train.train_student --smoke`: teacher, Stage 1 and Stage 2 on synthetic data."""
+    from spiky.train import train_student
+
+    monkeypatch.chdir(tmp_path)
+    r = train_student.main(["--smoke", "--set", "device=cpu", "model.d_model=16", "model.n_layers=2",
+                            "model.d_state=4"])
+    assert r["status"] == "done" and 0.0 <= r["test"]["macro_f1"] <= 1.0
+    assert (tmp_path / "runs" / "stage2_smoke" / "runs" / "stage2" / "synthetic" / "spiking_mamba" / "seed0"
+            / "best.pt").exists()

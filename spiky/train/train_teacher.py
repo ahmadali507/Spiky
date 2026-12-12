@@ -120,8 +120,11 @@ def main(argv: list[str]) -> dict[str, float]:
     class_w = inverse_frequency_weights(train_ds.class_counts(), cfg.train.class_weight_power).to(device) \
         if cfg.train.class_weight_power > 0 else None
     opt = torch.optim.AdamW(model.parameters(), lr=cfg.train.lr, weight_decay=cfg.train.weight_decay)
-    sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=cfg.train.lr, total_steps=cfg.train.epochs * len(train_dl),
-                                                pct_start=0.1) if cfg.train.one_cycle else None
+    total_steps = cfg.train.epochs * len(train_dl)
+    # warm-up 10 % of the steps; at least 1.5 steps, else OneCycleLR divides by zero on a 10-step run
+    pct = min(0.5, max(0.1, 1.5 / max(1, total_steps)))
+    sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=cfg.train.lr, total_steps=total_steps,
+                                                pct_start=pct) if cfg.train.one_cycle and total_steps >= 3 else None
     run_dir = Path(cfg.run_dir) / cfg.name
     logger = RunLogger(run_dir, OmegaConf.to_container(cfg, resolve=True), cfg.track.wandb, run_name=cfg.name)
     dev_name = torch.cuda.get_device_name(device) if device.type == "cuda" else "cpu"

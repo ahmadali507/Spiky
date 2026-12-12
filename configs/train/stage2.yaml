@@ -1,7 +1,8 @@
 # Stage 2 of the spiking student (plan Phase 3): distillation from the FP32 teacher + state alignment +
 # halting + sparsity, starting from the Stage 1 checkpoint. Same loop as Stage 1 and the baselines
 # (spiky/train/train_teacher.py); the distillation terms are spiky/train/distill.py.
-#   python scripts/baselines/run_baselines.py --config configs/baselines/stage2.yaml --no-tuned
+#   python -m spiky.train.train_student [--model spiking_ssm_nonselective] [--set key=value ...]   (--smoke: synthetic)
+#   python scripts/baselines/run_baselines.py --config configs/baselines/stage2.yaml --no-tuned   (batches)
 # Checkpoint paths are templates ({dataset}, {model}, {seed}) under train.distill.ckpt_root.
 defaults:
   - configs/train/baseline.yaml
