@@ -4,7 +4,8 @@
 
 Each variant is a folder <round>/<tag>/<dataset>/<model>/seed<k>/ written by the Kaggle batch runner.
 Prints a table (tag, the variant's overrides, val macro-F1, val spike rate, Stage 1 gate) and writes
-<round>/selection.json. Ties within 0.002 go to the tag that sorts first: name the reference variant so it does (e.g. `0ref`).
+<round>/selection.json. Ties within 0.002 go to the tag that sorts first: name the reference
+variant so it does (e.g. `0ref`).
 """
 
 from __future__ import annotations
