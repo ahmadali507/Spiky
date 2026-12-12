@@ -1,6 +1,6 @@
 """Prepare a Kaggle GPU batch: the code snapshot as a private Kaggle dataset, and the kernel that runs it.
 
-    python scripts/kaggle/prepare.py --user <kaggle-username>                  # seed 0, every model, both label keys
+    python scripts/kaggle/prepare.py --user <kaggle-username>                  # seed 0, every model, Edge-IIoTset
     python scripts/kaggle/prepare.py --user <name> --seeds 1 2 --label-keys label
     kaggle datasets create  -p dist/kaggle/spiky-code                          # first time (private)
     kaggle datasets version -p dist/kaggle/spiky-code -m "<commit>"            # after a new commit
@@ -26,7 +26,9 @@ import tarfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-MODELS = ["mamba_teacher", "mamba_fixed_k", "snn", "transformer", "cnn_lstm", "xgboost_prefix"]
+# baselines, the teacher and its fixed-exit control, and Stage 1 of the spiking student and its non-selective control
+MODELS = ["spiking_mamba", "spiking_ssm_nonselective", "mamba_teacher", "mamba_fixed_k", "snn", "transformer",
+          "cnn_lstm", "xgboost_prefix"]
 
 
 def git(*args: str) -> str:
@@ -37,8 +39,8 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--user", required=True, help="Kaggle username (owner of the datasets and the kernel)")
     ap.add_argument("--models", nargs="+", default=MODELS)
-    ap.add_argument("--datasets", nargs="+", default=["edge_iiotset", "ton_iot"])
-    ap.add_argument("--label-keys", nargs="+", default=["label", "shared_label"], choices=("label", "shared_label"))
+    ap.add_argument("--datasets", nargs="+", default=["edge_iiotset"])
+    ap.add_argument("--label-keys", nargs="+", default=["label"], choices=("label", "shared_label"))
     ap.add_argument("--seeds", nargs="+", type=int, default=[0])
     ap.add_argument("--set", nargs="+", default=[], metavar="KEY=VALUE", help="config overrides for every job")
     ap.add_argument("--reference", default="mamba_teacher", help="reference model of the paired-test table")

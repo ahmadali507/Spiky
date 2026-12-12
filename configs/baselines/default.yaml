@@ -5,7 +5,7 @@
 baselines:
   models: [xgboost_prefix, cnn_lstm, transformer, snn]         # Person A's four
   reference_models: [mamba_teacher, mamba_fixed_k]             # added by --with-reference (Person B's anchors)
-  datasets: [edge_iiotset, ton_iot, cic_iot2023]               # in the order the pipeline delivers them
+  datasets: [edge_iiotset]                                     # Edge-IIoTset only from 13 Dec 2026 (ADR 0009)
   seeds: [0, 1, 2, 3, 4]                                       # plan Section 5: 5-seed mean +- std
   run_root: runs/baselines
   train_config: configs/train/baseline.yaml

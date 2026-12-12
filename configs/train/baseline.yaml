@@ -16,3 +16,4 @@ train:
   class_weight_power: 0.5      # also the sample weights of xgboost_prefix
   time_weight_growth: 0.5
   lambda_halt: 0.1
+  spike_rate_bounds: [0.02, 0.5]   # Stage 1 gate, printed for spiking models only (plan Phase 3)

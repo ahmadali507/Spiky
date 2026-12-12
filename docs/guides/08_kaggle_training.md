@@ -1,5 +1,7 @@
 # 08 · Training on Kaggle GPUs
 
+> **From 13 Dec 2026 the project uses Edge-IIoTset only** ([ADR 0009](../decisions/0009-edge-iiotset-only.md)): TON_IoT is neither trained nor tested on, and the batches use the fine labels. TON_IoT figures below are kept as history.
+
 Training runs on Kaggle's free GPU quota (16 GB per GPU); data is built on the workstation. The shards
 travel as one **private** Kaggle dataset; the code comes from this repository.
 

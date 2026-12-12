@@ -47,7 +47,7 @@ from spiky.utils.checkpoint import load_checkpoint
 from spiky.utils.config import REPO_ROOT, load_config
 
 XGBOOST = "xgboost_prefix"
-CROSS_DATASETS = ("edge_iiotset", "ton_iot", "cic_iot2023")      # RQ4 targets, when their shards are built
+CROSS_DATASETS = ("edge_iiotset", "cic_iot2023")      # RQ4 targets, when built; TON_IoT dropped (ADR 0009)
 BASELINES = (XGBOOST, "cnn_lstm", "transformer", "snn")          # Person A's four (plan Section 8.1)
 REFERENCE_MODELS = ("mamba_teacher", "mamba_fixed_k")            # Person B's RQ1 anchor and RQ2 control
 # config file per model name when it is not configs/model/<name>.yaml

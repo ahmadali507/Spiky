@@ -92,7 +92,7 @@ def readme(datasets: list[str], metas: dict[str, dict], commit: str, dirty: bool
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--datasets", nargs="+", default=["edge_iiotset", "ton_iot"])
+    ap.add_argument("--datasets", nargs="+", default=["edge_iiotset"])
     ap.add_argument("--processed", default=str(ROOT / "data" / "processed"))
     ap.add_argument("--out", default=str(ROOT / "dist" / "kaggle" / "spiky-nids-shards"))
     ap.add_argument("--kaggle-id", default=None, help="<kaggle-username>/<slug>; written to dataset-metadata.json")

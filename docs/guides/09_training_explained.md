@@ -1,5 +1,7 @@
 # 09 · How our training works, from the data to the GPUs
 
+> **From 13 Dec 2026 the project uses Edge-IIoTset only** ([ADR 0009](../decisions/0009-edge-iiotset-only.md)): TON_IoT is neither trained nor tested on, and the batches use the fine labels. TON_IoT figures below are kept as history.
+
 This guide explains the training end to end: what goes in, what each model is, what the loop optimises,
 how the GPUs are used, and how to read the numbers that come out. It assumes you know what a neural
 network, a loss and a gradient are, and not much else. Each section names the file to read for the full

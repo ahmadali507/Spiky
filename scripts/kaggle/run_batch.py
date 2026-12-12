@@ -33,7 +33,8 @@ WORK = Path(os.environ.get("SPIKY_KAGGLE_WORK", "/kaggle/working"))
 SRC = WORK / "spiky"
 STOP_STARTING_AFTER_H = 10.5          # a Kaggle session ends at 12 h; a job started later may not finish
 # rough GPU hours per job on a T4 (Edge-IIoTset = 1; TON_IoT has ~2.9x its train flows): longest first
-COST = {"mamba_teacher": 3.0, "mamba_fixed_k": 3.0, "snn": 2.5, "transformer": 0.7, "cnn_lstm": 0.5,
+COST = {"spiking_mamba": 6.0, "spiking_ssm_nonselective": 6.0,
+        "mamba_teacher": 3.0, "mamba_fixed_k": 3.0, "snn": 2.5, "transformer": 0.7, "cnn_lstm": 0.5,
         "xgboost_prefix": 0.6}
 SIZE = {"edge_iiotset": 1.0, "ton_iot": 2.9, "cic_iot2023": 2.0}
 T0 = time.time()

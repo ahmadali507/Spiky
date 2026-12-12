@@ -1,7 +1,7 @@
 """Data-quality probe for built shards: how learnable is each dataset, how much rests on the testbed-OS
 shortcut features, and how far apart are the datasets (a model-free-ish check before any GPU training).
 
-    python scripts/data/probe_shards.py                       # edge_iiotset and ton_iot -> docs/reports/shard_probe.md
+    python scripts/data/probe_shards.py --datasets edge_iiotset ton_iot   # -> docs/reports/shard_probe.md
     python scripts/data/probe_shards.py --per-class 4000
 
 A gradient-boosted tree model (scikit-learn HistGradientBoosting) on per-flow summaries of the header
@@ -103,7 +103,7 @@ def fit_eval(Xtr, ytr, Xte, yte, wte, labels, seed):
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--datasets", nargs="+", default=["edge_iiotset", "ton_iot"])
+    ap.add_argument("--datasets", nargs="+", default=["edge_iiotset"])
     ap.add_argument("--processed", default=str(ROOT / "data" / "processed"))
     ap.add_argument("--per-class", type=int, default=3000, help="train flows per class (speed); test is whole")
     ap.add_argument("--seed", type=int, default=0)
