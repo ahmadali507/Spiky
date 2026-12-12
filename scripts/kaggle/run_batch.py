@@ -61,7 +61,7 @@ def unpack_code() -> dict:
     batch = json.loads(find_one("batch.json").read_text(encoding="utf-8"))
     if SRC.exists():
         shutil.rmtree(SRC)
-    tars = sorted(INPUT.rglob("spiky-src.tar.gz"))
+    tars = sorted(p for p in INPUT.rglob("spiky-src.tar.gz") if p.is_file())   # Kaggle may unpack it on upload
     if tars:
         with tarfile.open(tars[0]) as t:
             try:
