@@ -14,6 +14,8 @@ open items in the data, baselines, evaluation, energy and deployment areas.
 | [05 energy accounting](05_energy_accounting.md) | MAC/SOP counter, both conventions | `spiky/energy` | A (B reviews) |
 | [06 edge deployment](06_edge_deployment.md) | ONNX step, integer audit, Pi benchmark | `spiky/deploy` | A |
 | [07 model and training](07_model_and_training.md) | teacher, spiking block, stages, ablations | `spiky/models`, `spiky/train` | B |
+| [08 training on Kaggle](08_kaggle_training.md) | shards as a Kaggle dataset, GPU notebook runs | `scripts/data/package_kaggle.py` | B |
+| [09 training explained](09_training_explained.md) | reading material: data view, models, loop, GPUs, metrics, benchmarks | `spiky/train`, `scripts/kaggle` | — |
 
 Shared ground: the two contracts in `docs/contracts/` and the decisions in `docs/decisions/`.
 Handoffs and gates follow plan Section 8.2 (`docs/plan/implementation_plan_v2.md`).

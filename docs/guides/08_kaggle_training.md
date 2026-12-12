@@ -1,0 +1,70 @@
+# 08 · Training on Kaggle GPUs
+
+Training runs on Kaggle's free GPU quota (16 GB per GPU); data is built on the workstation. The shards
+travel as one **private** Kaggle dataset; the code comes from this repository.
+
+## 1. Package and upload the shards (workstation)
+
+```bash
+python scripts/data/build_dataset.py configs/data/edge_iiotset.yaml workers=8
+python scripts/data/build_dataset.py configs/data/ton_iot.yaml workers=10
+python scripts/data/package_kaggle.py --kaggle-id <kaggle-user>/spiky-nids-shards
+kaggle datasets create -p dist/kaggle/spiky-nids-shards            # first time; private by default
+kaggle datasets version -p dist/kaggle/spiky-nids-shards -m "..."   # after a rebuild
+```
+
+`package_kaggle.py` refuses a dataset that fails contract validation or carries an older schema, and
+writes `SHA256SUMS`, a README (array keys, splits, citations) and `dataset-metadata.json`. The Kaggle CLI
+reads `KAGGLE_API_TOKEN` (kept in the git-ignored `.env`). The README records the commit the shards
+were built from.
+
+## 2. Run a batch (workstation → Kaggle kernel)
+
+The repository is private, so the code goes to Kaggle as a second private dataset, not via `git clone`
+(no GitHub token on Kaggle). One command packs the committed tree and writes the kernel:
+
+```bash
+python scripts/kaggle/prepare.py --user <kaggle-user>            # seed 0: 6 models x 2 datasets x 2 label keys
+kaggle datasets create  -p dist/kaggle/spiky-code                # first time (private); later:
+kaggle datasets version -p dist/kaggle/spiky-code -m "<commit>"
+kaggle kernels push     -p dist/kaggle/kernel                    # starts the run on GPU T4 x2
+kaggle kernels status   <kaggle-user>/spiky-batch
+kaggle kernels output   <kaggle-user>/spiky-batch -p runs/kaggle # when it has finished
+```
+
+`prepare.py` refuses to run with uncommitted changes, so every run maps to a commit (stored as `COMMIT`
+in the snapshot and in every `result.json`). The kernel (`scripts/kaggle/run_batch.py`) unpacks the code,
+links `data/processed/<dataset>` to the shard dataset, installs what the Kaggle image lacks (internet on),
+and runs the jobs from one queue with one worker per GPU, longest first. Each job is one
+`run_baselines.py` call, so runs and tables are the same as on the workstation. `--seeds 1 2 3 4`,
+`--models ...`, `--label-keys label` and `--set key=value` choose another batch. A session ends after 12 h;
+the runner starts no new job after 10.5 h. Guide 09 explains what the jobs do and how the GPUs are used.
+
+For an interactive session instead, attach both datasets to a notebook (GPU T4 x2, internet on), unpack
+`spiky-src.tar.gz`, link the shards into `data/processed/` and call `scripts/baselines/run_baselines.py`
+or `python -m spiky.train.train_teacher <config>` with `CUDA_VISIBLE_DEVICES` set per process.
+
+## 3. Output
+
+Everything under `/kaggle/working` is kept as the kernel's output: `progress.log` (start / end of every
+job, per GPU), `jobs.jsonl`, `logs/<job>.log`, the run folders under `spiky/runs/` and the same packed as
+`runs.tar.gz`, with `results.md` tables per label key. Unpack `runs.tar.gz` at the repository root to
+continue locally (`make_tables.py`, harness, energy). The weekly GPU quota is about 30 h: run seeds as
+separate sessions.
+
+## 4. Memory and evaluation
+
+Each split is loaded whole into RAM (`NPZFlowDataset`). At about 6.6 KB per flow, Edge-IIoTset (283k flows
+in all three splits) takes about 1.9 GB and TON_IoT (750k flows) about 5 GB, inside the ~29 GB of a GPU
+session; on disk the compressed shards are 14 MB and 58 MB.
+
+The train split is class-capped but not balanced (a flood class can have 150 distinct flows next to 50k
+normal ones), so keep `class_weight_power` on. Every model sees TTL and TCP window relative to the flow's
+first packet in the same direction (`data.shortcut_features: relative` in `configs/default.yaml`, ADR 0008):
+the absolute values identify the testbeds' attacker hosts, not the attacks (probe in
+`docs/reports/shard_probe.md`). The view is applied when the shards are loaded, so it is the same for every
+model; `keep` and `drop` are the ablations. Val/test are capped, so every evaluation reports metrics both
+plain and weighted with the per-flow `weight` (`full_weighted`): the weighted ones estimate the
+natural-proportion metrics the plan asks for (ADR 0007). For cross-dataset tests (RQ4), train with
+`data.label_key=shared_label`: the runner then also tests on every other built dataset, re-scaled to the
+training dataset's statistics.
