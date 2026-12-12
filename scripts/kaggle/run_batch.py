@@ -104,10 +104,15 @@ def install_missing() -> None:
 
 
 def gpus() -> int:
-    out = subprocess.run(["nvidia-smi", "--query-gpu=index,name,memory.total", "--format=csv,noheader"],
-                         capture_output=True, text=True)
-    log("GPUs: " + (out.stdout.strip().replace("\n", " | ") or "none"))
-    return max(1, len([ln for ln in out.stdout.splitlines() if ln.strip()]))
+    """GPUs PyTorch can use (nvidia-smi is not on every image's PATH). 0 stops the batch: 24 jobs on CPU
+    would only burn the session (a Kaggle account gets GPUs once its phone number is verified)."""
+    r = subprocess.run([sys.executable, "-c", "import torch; n = torch.cuda.device_count(); print(torch.__version__, "
+                        "torch.version.cuda, n, *[torch.cuda.get_device_name(i) for i in range(n)], sep='|')"],
+                       capture_output=True, text=True, env=ENV)
+    parts = r.stdout.strip().split("|")
+    log(f"torch {parts[0]} (CUDA {parts[1] if len(parts) > 1 else '?'}), GPUs: {' | '.join(parts[3:]) or 'none'}"
+        + (f"  {r.stderr.strip()[-300:]}" if r.returncode else ""))
+    return int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else 0
 
 
 def worker(gpu: int, jobs: queue.Queue, results: list, extra: list[str]) -> None:
@@ -141,6 +146,9 @@ def main() -> int:
     link_data(batch["datasets"])
     install_missing()
     n = gpus()
+    if n == 0:
+        log("no GPU in this session: check the kernel's accelerator (GPU T4 x2) and the account's phone verification")
+        return 2
     todo = sorted(((m, d, k, batch["seeds"]) for k in batch["label_keys"] for d in batch["datasets"]
                    for m in batch["models"]),
                   key=lambda j: -COST.get(j[0], 1.0) * SIZE.get(j[1], 1.0) * len(j[3]))
