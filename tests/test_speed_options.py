@@ -72,3 +72,57 @@ def test_runner_slots_fill_every_gpu_first():
     assert rb.slots(2, 1) == [(0, "GPU0"), (1, "GPU1")]
     assert rb.slots(2, 2) == [(0, "GPU0.0"), (1, "GPU1.0"), (0, "GPU0.1"), (1, "GPU1.1")]
     assert rb.slots(1, 0) == [(0, "GPU0")]                     # nonsense values fall back to one per GPU
+
+
+def test_chained_rounds_pick_on_validation_and_carry_the_winner(tmp_path, monkeypatch):
+    """The in-session coordinate search makes the same choices as running the rounds one by one:
+    a candidate replaces the reference only if it beats it by more than 0.002 on validation, the
+    winner's values carry into every later run, later rounds reuse the previous winner as their
+    reference, and a failed candidate is skipped."""
+    import json
+
+    rb = _runner()
+    monkeypatch.setattr(rb, "SRC", tmp_path / "src")
+    monkeypatch.setattr(rb, "WORK", tmp_path / "work")
+    (tmp_path / "work").mkdir()
+    effect = {("kd", 2.0): 0.010, ("kd", 0.5): -0.02, ("st", 0.3): 0.001, ("st", 0.0): -0.03,
+              ("halt", 0.3): 0.005, ("halt", 0.05): -0.01}
+    short = {"train.distill.lambda_kd": "kd", "train.distill.lambda_state": "st", "train.lambda_halt": "halt"}
+    ran: list[dict] = []
+
+    def fake_run(jobs):
+        for j in jobs:
+            ran.append(j)
+            if j["name"].endswith("halt0.05"):
+                continue                                   # this run "crashed": no result.json
+            cfg = dict(x.split("=") for x in j["set"])
+            f1 = 0.80 + sum(effect.get((short[k], float(v)), 0.0) for k, v in cfg.items() if k in short)
+            d = rb.SRC / j["run_root"] / j["ds"] / j["model"] / "seed0"
+            d.mkdir(parents=True)
+            (d / "result.json").write_text(json.dumps({"status": "done", "val_macro_f1": f1}))
+
+    batch = {"models": ["spiking_mamba"], "datasets": ["edge_iiotset"], "label_keys": ["label"], "seeds": [0],
+             "run_root": "runs/stage2_tune", "set": ["train.epochs=8"], "rounds": [
+                 {"name": "r1_kd", "tag": "kd", "key": "train.distill.lambda_kd", "ref": 1.0, "values": [0.5, 2.0]},
+                 {"name": "r2_state", "tag": "st", "key": "train.distill.lambda_state", "ref": 0.1,
+                  "values": [0.0, 0.3]},
+                 {"name": "r3_halt", "tag": "halt", "key": "train.lambda_halt", "ref": 0.1, "values": [0.05, 0.3]}]}
+    rows = rb.run_rounds(batch, fake_run)
+
+    assert [j["name"] for j in ran] == ["r1_kd-kd1.0_ref", "r1_kd-kd0.5", "r1_kd-kd2.0",
+                                        "r2_state-st0.0", "r2_state-st0.3", "r3_halt-halt0.05", "r3_halt-halt0.3"]
+    assert [r["winner"] for r in rows] == [2.0, 0.1, 0.3]   # +0.001 is a tie: the reference stays
+    assert all("train.distill.lambda_kd=2.0" in j["set"] for j in ran[3:])
+    assert all("train.distill.lambda_state=0.1" in j["set"] for j in ran[5:])
+    assert all(j["set"][0] == "train.epochs=8" for j in ran)
+    # round 2's reference is round 1's winner run, at round 2's reference value
+    assert rows[1]["runs"][0] == {"value": 0.1, "run": "runs/stage2_tune/r1_kd/kd2.0", "val_macro_f1": 0.81,
+                                  "reference": True}
+    # every run pins every tuned key, so that reuse holds whatever the config defaults are
+    assert all(sum(k in x for x in j["set"] for k in short) == 3 for j in ran)
+    assert "train.distill.lambda_state=0.1" in ran[0]["set"] and "train.lambda_halt=0.1" in ran[0]["set"]
+    assert rows[2]["runs"][1]["val_macro_f1"] is None       # the crashed run is listed, never chosen
+    out = json.loads((tmp_path / "work" / "rounds.json").read_text())
+    assert out["chosen"] == {"train.distill.lambda_kd": 2.0, "train.distill.lambda_state": 0.1,
+                             "train.lambda_halt": 0.3}
+    assert out["winner_run"] == "runs/stage2_tune/r3_halt/halt0.3"

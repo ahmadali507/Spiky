@@ -10,8 +10,10 @@ batch (models x datasets x label keys x seeds) into the code dataset as batch.js
    so the two T4s stay busy until the queue is empty. The recurrent models step through the packets one
    at a time and leave a T4 waiting on Python between small kernels; two jobs on one GPU fill those gaps.
    Each job is one `run_baselines.py` call, so the runs, result.json files and tables are exactly those
-   of a local run. With `bench` set, scripts/train/bench_step.py first times one training step (eager vs torch.compile,
-   one vs two jobs per GPU) into bench.json, before any job starts;
+   of a local run. With `rounds` set, the jobs are a coordinate search (run_rounds): each round's winner
+   is picked on validation and carried into the next round, all in this session. With `bench` set,
+   scripts/train/bench_step.py then times one training step (eager vs torch.compile, one vs two jobs
+   per GPU) into bench.json, after the jobs so it delays none of them;
 5. writes the results tables, removes the data links, and packs runs/ into runs.tar.gz.
 
 Everything under /kaggle/working is kept as the kernel's output: progress.log and jobs.jsonl (one line per
@@ -183,6 +185,73 @@ def worker(gpu: int, label: str, jobs: queue.Queue, results: list, config: str |
         log(f"{label} {'done' if rc == 0 else f'FAILED (rc {rc})'} {name} in {row['hours']:.2f} h")
 
 
+TIE = 0.002     # a candidate must beat the round's reference by more than this (scripts/train/select_stage2.py)
+
+
+def round_jobs(batch: dict, rnd: dict, cur: dict, first: bool) -> list[dict]:
+    """The runs of one tuning round: each candidate value of rnd["key"], every other tuned key pinned to
+    `cur` (the earlier rounds' winners, the later rounds' references). The first round also runs its
+    reference; later rounds reuse the previous winner as theirs, which by the pinning is exactly the
+    same configuration whatever the config files' defaults are."""
+    (model,), (ds,), (key,) = batch["models"], batch["datasets"], batch["label_keys"]
+    values = ([rnd["ref"]] if first else []) + list(rnd["values"])
+    out = []
+    for v in values:
+        tag = f"{rnd['tag']}{v}" + ("_ref" if first and v == rnd["ref"] else "")
+        sets = [*batch.get("set", []), *(f"{k}={x}" for k, x in cur.items() if k != rnd["key"]), f"{rnd['key']}={v}"]
+        out.append({"name": f"{rnd['name']}-{tag}", "model": model, "ds": ds, "key": key, "seeds": batch["seeds"],
+                    "run_root": f"{batch['run_root']}/{rnd['name']}/{tag}", "set": sets, "value": v,
+                    "cost": COST.get(model, 1.0)})
+    return out
+
+
+def val_f1(job: dict) -> float | None:
+    """Validation macro-F1 of a finished run (the only number tuning ever looks at), None if it failed."""
+    res = SRC / job["run_root"] / job["ds"] / job["model"] / f"seed{job['seeds'][0]}" / "result.json"
+    if not res.exists():
+        return None
+    r = json.loads(res.read_text(encoding="utf-8"))
+    return float(r["val_macro_f1"]) if r.get("status") == "done" and "val_macro_f1" in r else None
+
+
+def pick(ref: dict, candidates: list[dict]) -> tuple[dict, list[dict]]:
+    """The round's winner: the best candidate if it beats the reference by more than TIE, else the
+    reference. Rows carry the value and validation macro-F1 of every run, for rounds.json."""
+    rows = [{"value": j["value"], "run": j["run_root"], "val_macro_f1": val_f1(j), "reference": j is ref}
+            for j in [ref, *candidates]]
+    best = max((r for r in rows[1:] if r["val_macro_f1"] is not None), key=lambda r: r["val_macro_f1"], default=None)
+    win = rows[0] if best is None or best["val_macro_f1"] <= rows[0]["val_macro_f1"] + TIE else best
+    return next(j for j in [ref, *candidates] if j["run_root"] == win["run"]), rows
+
+
+def run_rounds(batch: dict, run: callable) -> list[dict]:
+    """Coordinate search in the given order, all in this session: run a round, pick its winner on
+    validation, carry the chosen value into the next round. `run(jobs)` trains a list of jobs in parallel.
+    Writes rounds.json after every round (the chosen values so far and every run's validation F1)."""
+    cur = {r["key"]: r["ref"] for r in batch["rounds"]}
+    chosen, ref, log_rows = {}, None, []
+    for rnd in batch["rounds"]:
+        jobs = round_jobs(batch, rnd, cur, first=ref is None)
+        log(f"round {rnd['name']}: {rnd['key']} in {[j['value'] for j in jobs]} with {chosen or 'the references'}")
+        run(jobs)
+        if ref is None:
+            ref, jobs = jobs[0], jobs[1:]
+            if val_f1(ref) is None:
+                log(f"round {rnd['name']}: reference run failed, stopping the search")
+                break
+        else:                                       # the previous winner, seen as this round's reference value
+            ref = {**ref, "value": rnd["ref"]}
+        win, rows = pick(ref, jobs)
+        chosen[rnd["key"]] = cur[rnd["key"]] = win["value"]
+        ref = win
+        log_rows.append({"round": rnd["name"], "key": rnd["key"], "winner": win["value"], "runs": rows})
+        (WORK / "rounds.json").write_text(json.dumps({"chosen": chosen, "winner_run": win["run_root"],
+                                                     "rounds": log_rows}, indent=2) + "\n", encoding="utf-8")
+        scores = ", ".join(f"{r['value']}: {r['val_macro_f1']}" for r in rows)
+        log(f"round {rnd['name']}: {rnd['key']} = {win['value']} (val macro-F1 {scores})")
+    return log_rows
+
+
 def main() -> int:
     (WORK / "logs").mkdir(parents=True, exist_ok=True)
     batch = unpack_code()
@@ -193,8 +262,32 @@ def main() -> int:
     if n == 0:
         log("no GPU in this session: check the kernel's accelerator (GPU T4 x2) and the account's phone verification")
         return 2
+    workers = slots(n, batch.get("per_gpu", 1))
+    results: list = []
+    done: list[dict] = []
+
+    def run(todo: list[dict]) -> None:
+        """Train `todo` on every worker at once, longest first; return when all have finished."""
+        log(f"{len(todo)} jobs on {n} GPU(s), {len(workers)} worker(s): " + ", ".join(j["name"] for j in todo))
+        jobs: queue.Queue = queue.Queue()
+        for j in sorted(todo, key=lambda j: -j["cost"]):
+            jobs.put(j)
+        threads = [threading.Thread(target=worker, args=(g, lab, jobs, results, batch.get("config")))
+                   for g, lab in workers[:len(todo)]]      # 2 jobs on 2 GPUs: one each, never both on GPU0
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        done.extend(todo)
+
+    if batch.get("rounds"):
+        run_rounds(batch, run)
+    else:
+        run(make_jobs(batch))
+    todo = done
+
     if batch.get("bench") is not None:
-        log("bench: timing one training step on GPU0 (eager vs compiled, one vs two jobs per GPU)")
+        log("bench: after the jobs, timing one training step on GPU0 (eager vs compiled, one vs two jobs per GPU)")
         with open(WORK / "logs" / "bench.log", "w", encoding="utf-8") as f:
             extra = batch["bench"] if isinstance(batch["bench"], list) else []
             rc = subprocess.run([sys.executable, "scripts/train/bench_step.py", "--out", str(WORK / "bench.json"),
@@ -202,20 +295,6 @@ def main() -> int:
                                 stderr=subprocess.STDOUT).returncode
         summary = (WORK / "bench.json").read_text(encoding="utf-8") if (WORK / "bench.json").exists() else ""
         log(f"bench rc {rc}: {summary.strip()[:1500]}")
-    todo = make_jobs(batch)
-    workers = slots(n, batch.get("per_gpu", 1))
-    log(f"{len(todo)} jobs on {n} GPU(s), {len(workers)} worker(s): " + ", ".join(j["name"] for j in todo))
-    jobs: queue.Queue = queue.Queue()
-    for j in todo:
-        jobs.put(j)
-    results: list = []
-    threads = [threading.Thread(target=worker, args=(g, lab, jobs, results, batch.get("config")))
-               for g, lab in workers]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
-
     for root in sorted({j["run_root"] for j in todo}):      # one table per run root over every finished run
         code = (f"from spiky.baselines.results import write_results; print(*write_results({root!r}, "
                 f"reference={batch.get('reference')!r})[:2])")

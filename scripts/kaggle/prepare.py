@@ -25,6 +25,8 @@ import sys
 import tarfile
 from pathlib import Path
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[2]
 # baselines, the teacher and its fixed-exit control, and Stage 1 of the spiking student and its non-selective control
 MODELS = ["spiking_mamba", "spiking_ssm_nonselective", "mamba_teacher", "mamba_fixed_k", "snn", "transformer",
@@ -49,10 +51,14 @@ def main() -> int:
                     help="a named set of overrides (repeat for several, e.g. lambda settings of a tuning round)")
     ap.add_argument("--link", action="append", default=[], metavar="NAME=SLUG",
                     help="attach the private dataset <user>/SLUG and link it as NAME/ in the code tree")
+    ap.add_argument("--round", action="append", default=[], metavar="NAME:TAG:KEY:REF:V1,V2",
+                    help="a coordinate-search round, run in the given order in one session; each round picks its "
+                         "winner on validation and carries it into the next "
+                         "(e.g. r1_kd:kd:train.distill.lambda_kd:1.0:0.5,2.0)")
     ap.add_argument("--per-gpu", type=int, default=1,
                     help="jobs run at once on each GPU (2 fills the gaps the per-packet loop leaves on a T4)")
     ap.add_argument("--bench", nargs="*", default=None, metavar="ARG",
-                    help="time one training step first (scripts/train/bench_step.py, optional extra args)")
+                    help="time one training step after the jobs (scripts/train/bench_step.py, optional extra args)")
     ap.add_argument("--reference", default="mamba_teacher", help="reference model of the paired-test table")
     ap.add_argument("--shards", default="spiky-nids-shards", help="slug of the shard dataset")
     ap.add_argument("--kernel", default="spiky-batch", help="slug of the kernel")
@@ -89,10 +95,18 @@ def main() -> int:
         tag, _, kv = v.partition(":")
         variants.append({"tag": tag, "set": [x for x in kv.split(",") if x]})
     links = dict(x.split("=", 1) for x in a.link)
+    rounds = []
+    for r in a.round:
+        name, tag, key, ref, vals = r.split(":")
+        rounds.append({"name": name, "tag": tag, "key": key, "ref": yaml.safe_load(ref),
+                       "values": [yaml.safe_load(v) for v in vals.split(",")]})
+    if rounds and (len(a.models), len(a.datasets), len(a.label_keys)) != (1, 1, 1):
+        print("--round tunes one model on one dataset and label key", file=sys.stderr)
+        return 1
     batch = {"commit": commit, "models": a.models, "datasets": a.datasets, "label_keys": a.label_keys,
              "seeds": a.seeds, "reference": a.reference, "set": a.set, "config": a.config,
              "run_root": a.run_root or str(bcfg.run_root), "variants": variants, "links": links,
-             "per_gpu": a.per_gpu, "bench": a.bench}
+             "per_gpu": a.per_gpu, "bench": a.bench, "rounds": rounds}
     (code / "batch.json").write_text(json.dumps(batch, indent=2) + "\n", encoding="utf-8")
     (code / "dataset-metadata.json").write_text(json.dumps({
         "title": "Spiky NIDS code snapshot", "id": f"{a.user}/spiky-code",
@@ -106,12 +120,13 @@ def main() -> int:
         "dataset_sources": [f"{a.user}/{a.shards}", f"{a.user}/spiky-code", *(f"{a.user}/{s}" for s in links.values())],
         "competition_sources": [], "kernel_sources": []}, indent=2) + "\n", encoding="utf-8")
 
-    n_jobs = len(a.models) * len(a.datasets) * len(a.label_keys) * max(1, len(variants))
+    n_jobs = (1 + sum(len(r["values"]) for r in rounds)) if rounds else \
+        len(a.models) * len(a.datasets) * len(a.label_keys) * max(1, len(variants))
     size = (code / "spiky-src.tar.gz").stat().st_size / 1e6
     print(f"commit {commit}: {len(files)} files ({size:.1f} MB) -> {code}\n"
           f"kernel {a.user}/{a.kernel} -> {kernel}\n"
           f"batch: {n_jobs} jobs x seeds {a.seeds} ({', '.join(a.label_keys)}), {a.per_gpu} per GPU"
-          + (", bench first" if a.bench is not None else ""))
+          + (", then the bench" if a.bench is not None else ""))
     return 0
 
 

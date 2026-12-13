@@ -1,6 +1,6 @@
 """Time one training step of a recurrent student on the real train shards: eager vs torch.compile of the
 per-packet step (`train.compile_step`), and one vs several jobs sharing one GPU (`per_gpu` of the Kaggle
-runner). Run on Kaggle by `prepare.py --bench`, before the batch's jobs, so later batches are sized from
+runner). Run on Kaggle by `prepare.py --bench`, after the batch's jobs, so later batches are sized from
 measured T4 numbers:
 
     python scripts/train/bench_step.py --out bench.json [--model spiking_mamba] [--batch-size 256]

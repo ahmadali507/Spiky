@@ -56,9 +56,28 @@ raise the throughput without changing what is computed:
   Triton, so Linux and CUDA). Off by default; `tests/test_speed_options.py` pins that the compiled model
   gives the same outputs, spikes and gradients as the eager one.
 
-`--bench` makes the kernel run `scripts/train/bench_step.py` first (a few minutes on GPU0): eager vs
-compiled, one vs two jobs per GPU, written to `bench.json` and `progress.log`. Turn an option on for a
-later batch only once the benchmark shows it helps on the T4.
+`--bench` makes the kernel run `scripts/train/bench_step.py` after the jobs (a few minutes on GPU0): eager
+vs compiled, one vs two jobs per GPU, written to `bench.json` and `progress.log`. Turn an option on for a
+later batch only once the benchmark shows it helps on the T4, and never part-way through a tuning search.
+
+### A tuning search in one session
+
+`--round NAME:TAG:KEY:REF:V1,V2` (repeat, in order) makes the session a coordinate search: each round
+trains its candidates in parallel, picks the winner on validation macro-F1 (a candidate must beat the
+reference by more than 0.002), and carries it into the next round. Every run pins every tuned key, so a
+round's reference is the previous winner's run, reused, not retrained. `rounds.json` records each round's
+runs and the chosen values. The choices are the ones the rounds would make as separate sessions; only the
+download, re-upload and queue between rounds are gone. Stage 2 of the spiking student:
+
+```bash
+python scripts/kaggle/prepare.py --user <kaggle-user> --config configs/baselines/stage2.yaml \
+  --models spiking_mamba --run-root runs/stage2_tune --kernel spiky-stage2 --per-gpu 2 --bench \
+  --set train.epochs=8 train.distill.ckpt_root=ckpts --link ckpts=spiky-ckpts \
+  --round r1_kd:kd:train.distill.lambda_kd:1.0:0.5,2.0 \
+  --round r2_state:st:train.distill.lambda_state:0.1:0.0,0.3 \
+  --round r3_halt:halt:train.lambda_halt:0.1:0.05,0.3 \
+  --round r4_sparse:sp:train.distill.lambda_sparse:0.0:0.01,0.05
+```
 
 For an interactive session instead, attach both datasets to a notebook (GPU T4 x2, internet on), unpack
 `spiky-src.tar.gz`, link the shards into `data/processed/` and call `scripts/baselines/run_baselines.py`
