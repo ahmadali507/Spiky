@@ -1,0 +1,10 @@
+# Stage 2 tuning runs (scripts/kaggle/prepare.py --round ...): the Stage 2 runner config, but the runs are
+# scored on the validation split only. Tuning picks every value on validation; the test split is read once,
+# by the final runs (configs/baselines/stage2.yaml). Pair with --set train.eval_test=false so the training
+# loop does not compute test either.
+defaults:
+  - configs/baselines/stage2.yaml
+baselines:
+  run_root: runs/stage2_tune
+  eval:
+    splits: [val]

@@ -118,3 +118,23 @@ def test_train_student_smoke_entry_point(tmp_path, monkeypatch):
     assert r["status"] == "done" and 0.0 <= r["test"]["macro_f1"] <= 1.0
     assert (tmp_path / "runs" / "stage2_smoke" / "runs" / "stage2" / "synthetic" / "spiking_mamba" / "seed0"
             / "best.pt").exists()
+
+
+def test_a_tuning_run_never_computes_test(tmp_path):
+    """Tuning runs (configs/baselines/stage2_tune.yaml + train.eval_test=false) are chosen on validation and
+    leave no test number behind: none in metrics.jsonl, no eval_test.json; validation is still recorded."""
+    data = tmp_path / "data"
+    write_dataset(data, n_flows=240, seed=0)
+    base = {"data.dir": str(data), "device": "cpu", "train.epochs": 1, "train.batch_size": 64, **SMALL}
+    for model in ("mamba_teacher", "spiking_mamba"):
+        run_job(Job(model, "synthetic", 0), run_root=tmp_path / "runs" / "baselines", tuned_dir=None,
+                overrides=base, eval_splits=("val",))
+    over = {**base, "train.distill.ckpt_root": str(tmp_path), "train.eval_test": False}
+    r = run_job(Job("spiking_mamba", "synthetic", 0), train_config="configs/train/stage2.yaml",
+                run_root=tmp_path / "runs" / "tune", tuned_dir=None, overrides=over, eval_splits=("val",))
+    assert r["status"] == "done", r
+    run = tmp_path / "runs" / "tune" / "synthetic" / "spiking_mamba" / "seed0"
+    text = (run / "metrics.jsonl").read_text(encoding="utf-8")
+    assert '"test/' not in text and not (run / "eval_test.json").exists()
+    assert (run / "eval_val.json").exists() and 0.0 <= r["val_macro_f1"] <= 1.0
+    assert "test" not in r

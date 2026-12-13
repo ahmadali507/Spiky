@@ -208,6 +208,10 @@ def main(argv: list[str]) -> dict[str, float]:
     torch.save({"model": model.state_dict(), "config": OmegaConf.to_container(cfg, resolve=True),
                 "num_classes": num_classes}, run_dir / "last.pt")
     model.load_state_dict(best_state)
+    if not cfg.train.get("eval_test", True):        # tuning runs: choices are made on validation only, and
+        print("[test] not evaluated (train.eval_test=false: a tuning run)")   # test is never even computed
+        logger.close()
+        return {}
     test = evaluate(model, test_dl, device, num_classes)
     logger.log({f"test/{k}": v for k, v in test.items()}, step=step)
     print("[test] " + " ".join(f"{k}={v:.3f}" for k, v in test.items() if "/" not in k))

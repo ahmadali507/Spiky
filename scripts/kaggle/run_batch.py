@@ -124,11 +124,14 @@ def gpus() -> int:
 
 
 def link_inputs(links: dict[str, str]) -> None:
-    """SRC/<name> -> the folder of the attached Kaggle dataset <slug> (e.g. checkpoints for Stage 2)."""
+    """SRC/<name> -> the folder of the attached Kaggle dataset <slug> (e.g. checkpoints for Stage 2).
+    Kaggle unpacks an uploaded folder without its own name (a dataset made from runs/ holds baselines/...),
+    so link it one level down where the code expects that name: --link ckpts/runs=spiky-ckpts."""
     for name, slug in links.items():
         hit = next((p for p in sorted(INPUT.rglob(slug)) if p.is_dir()), None)
         if hit is None:
             raise FileNotFoundError(f"input dataset {slug!r} not attached (needed as {name}/)")
+        (SRC / name).parent.mkdir(parents=True, exist_ok=True)   # NAME may be nested, e.g. ckpts/runs
         try:
             (SRC / name).symlink_to(hit, target_is_directory=True)
         except OSError:

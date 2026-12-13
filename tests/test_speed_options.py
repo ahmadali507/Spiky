@@ -151,3 +151,19 @@ def test_runner_kills_a_job_still_running_at_the_deadline(tmp_path, monkeypatch)
     assert time.time() - t < 30
     assert results == [{"job": "slow", "gpu": "GPU0", "rc": -9, "hours": results[0]["hours"]}]
     assert "KILLED slow" in (work / "progress.log").read_text()
+
+
+def test_runner_links_an_input_one_level_down(tmp_path, monkeypatch):
+    """Kaggle drops the uploaded folder's own name (spiky-ckpts holds baselines/..., not runs/baselines/...),
+    so the Stage 2 batch links it as ckpts/runs; the parent folder must be created first."""
+    rb = _runner()
+    inp, src, work = tmp_path / "input", tmp_path / "src", tmp_path / "work"
+    (inp / "datasets" / "me" / "spiky-ckpts" / "baselines" / "d").mkdir(parents=True)
+    (inp / "datasets" / "me" / "spiky-ckpts" / "baselines" / "d" / "best.pt").write_text("x")
+    src.mkdir()
+    work.mkdir()
+    monkeypatch.setattr(rb, "INPUT", inp)
+    monkeypatch.setattr(rb, "SRC", src)
+    monkeypatch.setattr(rb, "WORK", work)
+    rb.link_inputs({"ckpts/runs": "spiky-ckpts"})
+    assert (src / "ckpts" / "runs" / "baselines" / "d" / "best.pt").read_text() == "x"
