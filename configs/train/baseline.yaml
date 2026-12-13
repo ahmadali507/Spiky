@@ -17,3 +17,4 @@ train:
   time_weight_growth: 0.5
   lambda_halt: 0.1
   spike_rate_bounds: [0.02, 0.5]   # Stage 1 gate, printed for spiking models only (plan Phase 3)
+  compile_step: false          # torch.compile the spiking per-packet step (true = inductor; Linux + CUDA)

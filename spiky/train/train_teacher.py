@@ -56,6 +56,28 @@ def build_model(cfg, num_classes: int) -> StreamingModel:
     return registry_build(name, num_classes, **mcfg)
 
 
+def compile_steps(model: torch.nn.Module, backend: str | bool | None) -> int:
+    """torch.compile the per-packet core of every spiking block (`train.compile_step`), so the ~50 small
+    kernels of one packet step run as a few fused ones; the maths is unchanged. Off (false/None) by
+    default; true means the inductor backend (needs Triton, so CUDA on Linux, e.g. Kaggle), a string
+    names another backend ("aot_eager" in the tests). Returns the number of blocks compiled."""
+    if not backend:
+        return 0
+    backend = "inductor" if backend is True else str(backend)
+    import torch._dynamo as dynamo
+    # one code object, several blocks x train/eval x the last short batch: keep them all compiled
+    for knob in ("recompile_limit", "cache_size_limit"):
+        if hasattr(dynamo.config, knob):
+            setattr(dynamo.config, knob, max(64, getattr(dynamo.config, knob)))
+    n = 0
+    for m in model.modules():
+        core = getattr(type(m), "_core_step", None)
+        if core is not None and "_core_step" not in m.__dict__:
+            m._core_step = torch.compile(core.__get__(m), backend=backend)
+            n += 1
+    return n
+
+
 @torch.no_grad()
 def evaluate(model, loader, device, num_classes: int) -> dict[str, float]:
     """Prefix metrics on a split; for a spiking model also the spike rate per spiking module
@@ -127,6 +149,9 @@ def main(argv: list[str]) -> dict[str, float]:
                                                 pct_start=pct) if cfg.train.one_cycle and total_steps >= 3 else None
     run_dir = Path(cfg.run_dir) / cfg.name
     logger = RunLogger(run_dir, OmegaConf.to_container(cfg, resolve=True), cfg.track.wandb, run_name=cfg.name)
+    n_compiled = compile_steps(model, cfg.train.get("compile_step", None))
+    if n_compiled:
+        print(f"[train] compiled the per-packet step of {n_compiled} block(s) ({cfg.train.compile_step})")
     dev_name = torch.cuda.get_device_name(device) if device.type == "cuda" else "cpu"
     print(f"[train] {cfg.name}: {n_params:,} params, {len(train_ds)} train flows, "
           f"{num_classes} classes ({cfg.data.label_key}), TTL/window {view}, device {device} ({dev_name})")

@@ -49,6 +49,10 @@ def main() -> int:
                     help="a named set of overrides (repeat for several, e.g. lambda settings of a tuning round)")
     ap.add_argument("--link", action="append", default=[], metavar="NAME=SLUG",
                     help="attach the private dataset <user>/SLUG and link it as NAME/ in the code tree")
+    ap.add_argument("--per-gpu", type=int, default=1,
+                    help="jobs run at once on each GPU (2 fills the gaps the per-packet loop leaves on a T4)")
+    ap.add_argument("--bench", nargs="*", default=None, metavar="ARG",
+                    help="time one training step first (scripts/train/bench_step.py, optional extra args)")
     ap.add_argument("--reference", default="mamba_teacher", help="reference model of the paired-test table")
     ap.add_argument("--shards", default="spiky-nids-shards", help="slug of the shard dataset")
     ap.add_argument("--kernel", default="spiky-batch", help="slug of the kernel")
@@ -87,7 +91,8 @@ def main() -> int:
     links = dict(x.split("=", 1) for x in a.link)
     batch = {"commit": commit, "models": a.models, "datasets": a.datasets, "label_keys": a.label_keys,
              "seeds": a.seeds, "reference": a.reference, "set": a.set, "config": a.config,
-             "run_root": a.run_root or str(bcfg.run_root), "variants": variants, "links": links}
+             "run_root": a.run_root or str(bcfg.run_root), "variants": variants, "links": links,
+             "per_gpu": a.per_gpu, "bench": a.bench}
     (code / "batch.json").write_text(json.dumps(batch, indent=2) + "\n", encoding="utf-8")
     (code / "dataset-metadata.json").write_text(json.dumps({
         "title": "Spiky NIDS code snapshot", "id": f"{a.user}/spiky-code",
@@ -105,7 +110,8 @@ def main() -> int:
     size = (code / "spiky-src.tar.gz").stat().st_size / 1e6
     print(f"commit {commit}: {len(files)} files ({size:.1f} MB) -> {code}\n"
           f"kernel {a.user}/{a.kernel} -> {kernel}\n"
-          f"batch: {n_jobs} jobs x seeds {a.seeds} ({', '.join(a.label_keys)})")
+          f"batch: {n_jobs} jobs x seeds {a.seeds} ({', '.join(a.label_keys)}), {a.per_gpu} per GPU"
+          + (", bench first" if a.bench is not None else ""))
     return 0
 
 

@@ -6,9 +6,12 @@ batch (models x datasets x label keys x seeds) into the code dataset as batch.js
 1. unpacks the code snapshot (`spiky-src.tar.gz` from the code dataset) into /kaggle/working/spiky;
 2. links data/processed/<dataset> to the shard dataset's folders (read-only inputs, nothing is copied);
 3. installs the few packages the Kaggle image lacks (needs the kernel's internet on);
-4. runs the jobs from one queue, longest first, with one worker per GPU (CUDA_VISIBLE_DEVICES=<i>), so
-   the two T4s stay busy until the queue is empty. Each job is one `run_baselines.py` call, so the
-   runs, result.json files and tables are exactly those of a local run;
+4. runs the jobs from one queue, longest first, with `per_gpu` workers per GPU (CUDA_VISIBLE_DEVICES=<i>),
+   so the two T4s stay busy until the queue is empty. The recurrent models step through the packets one
+   at a time and leave a T4 waiting on Python between small kernels; two jobs on one GPU fill those gaps.
+   Each job is one `run_baselines.py` call, so the runs, result.json files and tables are exactly those
+   of a local run. With `bench` set, scripts/train/bench_step.py first times one training step (eager vs torch.compile,
+   one vs two jobs per GPU) into bench.json, before any job starts;
 5. writes the results tables, removes the data links, and packs runs/ into runs.tar.gz.
 
 Everything under /kaggle/working is kept as the kernel's output: progress.log and jobs.jsonl (one line per
@@ -40,7 +43,7 @@ SIZE = {"edge_iiotset": 1.0, "ton_iot": 2.9, "cic_iot2023": 2.0}
 T0 = time.time()
 # the snapshot's package first, before any installed copy of spiky
 ENV = {**os.environ, "PYTHONPATH": os.pathsep.join([str(SRC), os.environ.get("PYTHONPATH", "")]).rstrip(os.pathsep),
-       "PYTHONUNBUFFERED": "1"}
+       "PYTHONUNBUFFERED": "1", "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True"}
 LOCK = threading.Lock()
 
 
@@ -146,7 +149,14 @@ def make_jobs(batch: dict) -> list[dict]:
     return sorted(out, key=lambda j: -j["cost"])
 
 
-def worker(gpu: int, jobs: queue.Queue, results: list, config: str | None) -> None:
+def slots(n_gpus: int, per_gpu: int) -> list[tuple[int, str]]:
+    """(gpu, label) of every worker: per_gpu workers on each GPU, GPU-major so the first jobs spread
+    over the GPUs before any GPU gets a second one."""
+    per_gpu = max(1, int(per_gpu))
+    return [(g, f"GPU{g}" if per_gpu == 1 else f"GPU{g}.{s}") for s in range(per_gpu) for g in range(n_gpus)]
+
+
+def worker(gpu: int, label: str, jobs: queue.Queue, results: list, config: str | None) -> None:
     while True:
         try:
             job = jobs.get_nowait()
@@ -154,10 +164,10 @@ def worker(gpu: int, jobs: queue.Queue, results: list, config: str | None) -> No
             return
         name = job["name"]
         if (time.time() - T0) / 3600 > STOP_STARTING_AFTER_H:
-            log(f"GPU{gpu} NOT STARTED {name}: past {STOP_STARTING_AFTER_H} h")
+            log(f"{label} NOT STARTED {name}: past {STOP_STARTING_AFTER_H} h")
             results.append({"job": name, "status": "not started"})
             continue
-        log(f"GPU{gpu} start {name}")
+        log(f"{label} start {name}")
         t = time.time()
         cmd = [sys.executable, "scripts/baselines/run_baselines.py", "--models", job["model"], "--datasets", job["ds"],
                "--seeds", *map(str, job["seeds"]), "--label-key", job["key"], "--no-tuned",
@@ -166,11 +176,11 @@ def worker(gpu: int, jobs: queue.Queue, results: list, config: str | None) -> No
         env = {**ENV, "CUDA_VISIBLE_DEVICES": str(gpu)}
         with open(WORK / "logs" / f"{name}.log", "w", encoding="utf-8") as f:
             rc = subprocess.run(cmd, cwd=SRC, env=env, stdout=f, stderr=subprocess.STDOUT).returncode
-        row = {"job": name, "gpu": gpu, "rc": rc, "hours": round((time.time() - t) / 3600, 3)}
+        row = {"job": name, "gpu": label, "rc": rc, "hours": round((time.time() - t) / 3600, 3)}
         results.append(row)
         with LOCK, open(WORK / "jobs.jsonl", "a", encoding="utf-8") as f:
             f.write(json.dumps(row) + "\n")
-        log(f"GPU{gpu} {'done' if rc == 0 else f'FAILED (rc {rc})'} {name} in {row['hours']:.2f} h")
+        log(f"{label} {'done' if rc == 0 else f'FAILED (rc {rc})'} {name} in {row['hours']:.2f} h")
 
 
 def main() -> int:
@@ -183,13 +193,24 @@ def main() -> int:
     if n == 0:
         log("no GPU in this session: check the kernel's accelerator (GPU T4 x2) and the account's phone verification")
         return 2
+    if batch.get("bench") is not None:
+        log("bench: timing one training step on GPU0 (eager vs compiled, one vs two jobs per GPU)")
+        with open(WORK / "logs" / "bench.log", "w", encoding="utf-8") as f:
+            extra = batch["bench"] if isinstance(batch["bench"], list) else []
+            rc = subprocess.run([sys.executable, "scripts/train/bench_step.py", "--out", str(WORK / "bench.json"),
+                                 *map(str, extra)], cwd=SRC, env={**ENV, "CUDA_VISIBLE_DEVICES": "0"}, stdout=f,
+                                stderr=subprocess.STDOUT).returncode
+        summary = (WORK / "bench.json").read_text(encoding="utf-8") if (WORK / "bench.json").exists() else ""
+        log(f"bench rc {rc}: {summary.strip()[:1500]}")
     todo = make_jobs(batch)
-    log(f"{len(todo)} jobs on {n} GPU(s): " + ", ".join(j["name"] for j in todo))
+    workers = slots(n, batch.get("per_gpu", 1))
+    log(f"{len(todo)} jobs on {n} GPU(s), {len(workers)} worker(s): " + ", ".join(j["name"] for j in todo))
     jobs: queue.Queue = queue.Queue()
     for j in todo:
         jobs.put(j)
     results: list = []
-    threads = [threading.Thread(target=worker, args=(g, jobs, results, batch.get("config"))) for g in range(n)]
+    threads = [threading.Thread(target=worker, args=(g, lab, jobs, results, batch.get("config")))
+               for g, lab in workers]
     for t in threads:
         t.start()
     for t in threads:

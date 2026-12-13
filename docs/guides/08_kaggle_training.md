@@ -37,10 +37,28 @@ kaggle kernels output   <kaggle-user>/spiky-batch -p runs/kaggle # when it has f
 `prepare.py` refuses to run with uncommitted changes, so every run maps to a commit (stored as `COMMIT`
 in the snapshot and in every `result.json`). The kernel (`scripts/kaggle/run_batch.py`) unpacks the code,
 links `data/processed/<dataset>` to the shard dataset, installs what the Kaggle image lacks (internet on),
-and runs the jobs from one queue with one worker per GPU, longest first. Each job is one
+and runs the jobs from one queue with `--per-gpu` workers per GPU (default 1), longest first. Each job is one
 `run_baselines.py` call, so runs and tables are the same as on the workstation. `--seeds 1 2 3 4`,
 `--models ...`, `--label-keys label` and `--set key=value` choose another batch. A session ends after 12 h;
 the runner starts no new job after 10.5 h. Guide 09 explains what the jobs do and how the GPUs are used.
+
+### Keeping the T4s busy
+
+The recurrent models (Mamba, the spiking students) step through a flow one packet at a time: each step is
+dozens of tiny kernels, and a T4 spends much of a step waiting for the next one to be launched. On Kaggle,
+Edge-IIoTset Stage 1 of `spiking_mamba` took 3.45 h for 20 epochs (about 10 min per epoch). Two options
+raise the throughput without changing what is computed:
+
+* `--per-gpu 2` runs two jobs at once on each GPU (four on a T4 x2 session, one per vCPU); a job uses about
+  4.5 GB at batch 256, so two fit in a T4's 15 GB. Each job runs slower, but together they finish sooner
+  (1.56x the flows per second on the workstation's T1000).
+* `train.compile_step=true` compiles each spiking block's per-packet step (`torch.compile`, inductor; needs
+  Triton, so Linux and CUDA). Off by default; `tests/test_speed_options.py` pins that the compiled model
+  gives the same outputs, spikes and gradients as the eager one.
+
+`--bench` makes the kernel run `scripts/train/bench_step.py` first (a few minutes on GPU0): eager vs
+compiled, one vs two jobs per GPU, written to `bench.json` and `progress.log`. Turn an option on for a
+later batch only once the benchmark shows it helps on the T4.
 
 For an interactive session instead, attach both datasets to a notebook (GPU T4 x2, internet on), unpack
 `spiky-src.tar.gz`, link the shards into `data/processed/` and call `scripts/baselines/run_baselines.py`
