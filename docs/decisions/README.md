@@ -14,3 +14,4 @@ numbered. Add one whenever a design question is settled in a sync.
 | [0007](0007-split-dedup-weights-masking-v2.md) | Schema v2 masking (TTL, window, host clocks and counters, ICMP-quoted datagrams); time-blocked split over distinct sequences per recording; classes under 5 distinct flows per split left out; occurrence weights; TON_IoT CSV index and tie rule |
 | [0008](0008-shortcut-view-and-evaluation-protocol.md) | One input view for every model (`data.shortcut_features: relative` TTL / window); macro-F1 over present classes; weighted metrics; cross-dataset protocol in the runner |
 | [0009](0009-edge-iiotset-only.md) | Edge-IIoTset only: TON_IoT neither trained nor tested on; batches on fine labels; Stage 1 students in the first batch |
+| [0010](0010-pooled-batchnorm-phased-block.md) | Spiking block BNs pool statistics over real packets (train = eval); whole-sequence forward in phases; Version 7 Stage 1 retrained |

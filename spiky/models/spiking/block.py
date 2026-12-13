@@ -20,13 +20,25 @@ Phase 5 ablation flags: `beta_form="naive"` (u >> k, the broken decay), `reset_o
 dense in_proj output, i.e. MACs instead of accumulates).
 
 Normalisation: BatchNorm before every LIF (the risk-table mitigation for dead or saturated
-spikes). The two BNs inside the time loop (after the conv, after the readout) are called once
-per packet and keep a slow running average (momentum 0.01) so eval statistics are balanced
-across packet positions; in eval mode every BN is a per-channel affine map and folds into the
-preceding projection and the LIF threshold for Stage 3.
+spikes). Every BN normalises with statistics over all real packets of the batch at once (padding
+excluded), in training as in the running averages eval uses, so the two modes compute the same
+function; in eval mode every BN is a per-channel affine map and folds into the preceding
+projection and the LIF threshold for Stage 3.
 
-`forward` runs `_core_step` in a time loop, the same function `step` calls once per packet, so
-the whole-sequence and streaming paths agree by construction (tests still check it).
+Why not one BN call per packet inside the time loop (v0 did that for the BNs after the conv and
+after the readout): in training each packet position was then normalised with its own batch
+statistics, which differ a lot between packet 1 and packet 64 (the readout grows as the state
+fills) and include the padded flows, while eval uses one running average over all positions. The
+network learned to rely on the per-position normalisation and lost most of its accuracy in eval
+(Edge-IIoTset Stage 1: macro-F1 0.31 in eval against 0.66 with batch statistics on the very training
+flows). Pooling the statistics over time removes that train/eval gap.
+
+`forward` (whole sequence) runs in phases: the time-parallel parts (projections, conv, BN, the
+selectivity) on the whole sequence at once, and only the recurrences (the LIFs and the shift-leak
+scan) in time loops. Nothing after a BN feeds back into an earlier recurrence, so this is the same
+function as running `_core_step` packet by packet (what `step` does), which the tests check in eval
+mode. The `reset_on="state"` ablation does feed the output spikes back into the state and keeps the
+per-packet loop (`_forward_per_packet`, BNs per packet as in v0).
 """
 
 from __future__ import annotations
@@ -35,6 +47,7 @@ import math
 from dataclasses import asdict, dataclass
 
 import torch
+import torch.nn.functional as F
 from torch import Tensor, nn
 
 from spiky.models.base import SpikingModuleMixin
@@ -91,6 +104,33 @@ class SpikingMambaConfig:
     def __post_init__(self):
         assert self.beta_form in ("shift_leak", "naive"), self.beta_form
         assert self.reset_on in ("output", "state"), self.reset_on
+
+
+def masked_bn(bn: nn.BatchNorm1d, x: Tensor, mask: Tensor | None) -> Tensor:
+    """BatchNorm over the channel (last) axis of x (B, L, C) with statistics over the real packets only.
+
+    Training with a mask: mean and variance over the rows where mask (B, L) is True (and the running
+    averages updated from them exactly as nn.BatchNorm1d would), then every row, padding included,
+    normalised with them; that is what eval does with the running averages, so the two modes treat
+    padded rows alike too. Eval, or no mask: plain BN.
+    """
+    C = x.shape[-1]
+    flat = x.reshape(-1, C)
+    if not bn.training or mask is None:
+        return bn(flat).view_as(x)
+    valid = flat[mask.reshape(-1)]
+    n = valid.shape[0]
+    mean, var = valid.mean(0), valid.var(0, unbiased=False)
+    if bn.track_running_stats:
+        with torch.no_grad():
+            bn.num_batches_tracked += 1
+            mom = bn.momentum if bn.momentum is not None else 1.0 / float(bn.num_batches_tracked)
+            bn.running_mean.lerp_(mean, mom)
+            bn.running_var.lerp_(var * n / max(n - 1, 1), mom)
+    out = (flat - mean) * torch.rsqrt(var + bn.eps)
+    if bn.affine:
+        out = out * bn.weight + bn.bias
+    return out.view_as(x)
 
 
 def clamp_ste(x: Tensor, lo: float, hi: float) -> Tensor:
@@ -171,7 +211,8 @@ class SpikingMambaBlock(nn.Module):
         return -torch.exp(self.A_log)                                # (d_inner, d_state) < 0
 
     def selectivity(self, c: Tensor) -> tuple[Tensor, Tensor, Tensor]:
-        """c (B, d_inner) conv spikes -> dt (B, d_inner), B (B, d_inner|1, d_state), C (same).
+        """c (..., d_inner) conv spikes -> dt (..., d_inner), B (..., d_inner|1, d_state), C (same);
+        the leading axes are (B,) for one packet or (B, L) for a whole sequence.
 
         Selective: projections of the spikes, dt through the clamp (PWL softplus).
         Non-selective: the parameters, broadcast over the batch; nothing depends on c.
@@ -181,9 +222,9 @@ class SpikingMambaBlock(nn.Module):
             r, ds = cfg.dt_rank_, cfg.d_state
             dt_lo, Bm, Cm = torch.split(self.x_proj(c), [r, ds, ds], dim=-1)
             dt = clamp_ste(self.dt_proj(dt_lo), cfg.dt_floor, cfg.dt_clip)
-            return dt, Bm.unsqueeze(1), Cm.unsqueeze(1)
-        dt = clamp_ste(self.dt_param, cfg.dt_floor, cfg.dt_clip).expand(c.shape[0], -1)
-        return dt, self.B_param.unsqueeze(0), self.C_param.unsqueeze(0)
+            return dt, Bm.unsqueeze(-2), Cm.unsqueeze(-2)
+        dt = clamp_ste(self.dt_param, cfg.dt_floor, cfg.dt_clip).expand_as(c)
+        return dt, self.B_param, self.C_param
 
     def shift_amounts(self, dt: Tensor) -> Tensor:
         """k_t (B, d_inner, d_state) from dt (B, d_inner) and A, straight-through on the rounding."""
@@ -239,31 +280,53 @@ class SpikingMambaBlock(nn.Module):
         out = o * self.gate(z)
         return out, new, o.mean(-1)
 
-    def _input_side(self, x: Tensor, v_in: Tensor | None, sequence: bool) -> tuple[Tensor, Tensor, Tensor | None]:
-        """Residual stream -> (xs, z) normalised in_proj branches. sequence=True: x (B, L, d), BN over B*L.
-        sequence=False: x (B, d), one packet (eval-mode BN = affine)."""
+    def _input_side(self, x: Tensor, v_in: Tensor | None, sequence: bool,
+                    mask: Tensor | None = None) -> tuple[Tensor, Tensor, Tensor | None]:
+        """Residual stream -> (xs, z) normalised in_proj branches. sequence=True: x (B, L, d), BN over
+        the real packets of B*L (mask). sequence=False: x (B, d), one packet (eval-mode BN = affine)."""
         if sequence:
-            B, L, d = x.shape
-            h = self.bn_in(x.reshape(B * L, d)).view(B, L, d)
+            h = masked_bn(self.bn_in, x, mask)
             s = self.lif_in(h)                                       # (B, L, d) spikes
-            xz = self.in_proj(s)
-            xs, z = xz.chunk(2, dim=-1)
-            di = xs.shape[-1]
-            xs = self.bn_x(xs.reshape(B * L, di)).view(B, L, di)
-            z = self.bn_z(z.reshape(B * L, di)).view(B, L, di)
-            return xs, z, None
+            xs, z = self.in_proj(s).chunk(2, dim=-1)
+            return masked_bn(self.bn_x, xs, mask), masked_bn(self.bn_z, z, mask), None
         h = self.bn_in(x)
         s, v_in = self.lif_in.step(h, v_in)
         xs, z = self.in_proj(s).chunk(2, dim=-1)
         return self.bn_x(xs), self.bn_z(z), v_in
 
     # ---- whole sequence / one packet -------------------------------------------------------
-    def forward(self, x: Tensor, return_states: bool = False) -> tuple[Tensor, Tensor | None, Tensor]:
-        """x (B, L, d_model) residual stream -> (block output (B, L, d_model), states (B, L, di, ds) | None,
-        output spike rate (B, L))."""
-        B, L, _ = x.shape
-        xs, z, _ = self._input_side(x, None, sequence=True)
-        st = self.init_state(B, x.device)
+    def forward(self, x: Tensor, return_states: bool = False,
+                mask: Tensor | None = None) -> tuple[Tensor, Tensor | None, Tensor]:
+        """x (B, L, d_model) residual stream, mask (B, L) real packets -> (block output (B, L, d_model),
+        states (B, L, di, ds) | None, output spike rate (B, L))."""
+        cfg = self.cfg
+        xs, z, _ = self._input_side(x, None, sequence=True, mask=mask)
+        if cfg.reset_on != "output":
+            return self._forward_per_packet(xs, z, return_states)
+        if self.lif_x is not None:
+            xs = self.lif_x(xs)                                      # recurrence 1: x-path LIF
+        # causal depthwise conv over the packets: k-1 zeros in front = the zero ring buffer of init_state
+        c_pre = self.conv1d(F.pad(xs.transpose(1, 2), (cfg.d_conv - 1, 0))).transpose(1, 2)
+        c = self.lif_conv(masked_bn(self.bn_conv, c_pre, mask))      # recurrence 2: conv-path LIF
+        dt, Bm, Cm = self.selectivity(c)                             # (B, L, di), (B, L, 1|di, ds) x 2
+        k = self.shift_amounts(dt)                                   # (B, L, di, ds)
+        inp = (dt * c).unsqueeze(-1) * Bm                            # (dt_t B_t) c_t
+        step = shift_leak_step if cfg.beta_form == "shift_leak" else wrong_shift_leak_step
+        u = xs.new_zeros(*xs.shape[:1], cfg.d_inner, cfg.d_state)
+        us = []
+        for k_t, inp_t in zip(k.unbind(1), inp.unbind(1), strict=True):   # recurrence 3: the SSM state
+            u = step(u, k_t, inp_t)
+            us.append(u)
+        us = torch.stack(us, 1)                                      # (B, L, di, ds)
+        y = (us * Cm).sum(-1) + self.D * c
+        o = self.lif_out(masked_bn(self.bn_y, y, mask))              # recurrence 4: output LIF
+        out = self.out_proj(o * self.gate(z))
+        return out, (us if return_states else None), o.mean(-1)
+
+    def _forward_per_packet(self, xs: Tensor, z: Tensor, return_states: bool) -> tuple[Tensor, Tensor | None, Tensor]:
+        """v0 path, packet by packet through `_core_step` (BNs per packet): only for reset_on="state",
+        whose reset feeds the post-BN output spikes back into the state."""
+        st = self.init_state(xs.shape[0], xs.device)
         outs, rates, states = [], [], []
         # unbind rather than xs[:, t]: SelectBackward materialises a full-size zero tensor per step
         for xs_t, z_t in zip(xs.unbind(1), z.unbind(1), strict=True):

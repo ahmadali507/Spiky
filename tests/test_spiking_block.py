@@ -220,3 +220,53 @@ def test_recorders_concatenate_per_flow_counts_across_batches(small_batch):
         model(sub(0, n - 5))
         model(sub(n - 5, n))
     assert all(c.shape == (n,) for c in rec2.per_sample_counts().values())
+
+
+def test_masked_bn_is_batchnorm_over_the_real_packets():
+    from spiky.models.spiking.block import masked_bn
+
+    torch.manual_seed(0)
+    x = torch.randn(3, 5, 4)
+    mask = torch.tensor([[1, 1, 1, 0, 0], [1, 1, 1, 1, 1], [1, 0, 0, 0, 0]], dtype=torch.bool)
+    ours, ref = torch.nn.BatchNorm1d(4, momentum=0.3), torch.nn.BatchNorm1d(4, momentum=0.3)
+    with torch.no_grad():
+        ours.weight.uniform_(0.5, 2)
+        ours.bias.normal_()
+    ref.load_state_dict(ours.state_dict())
+    out = masked_bn(ours, x, mask)
+    torch.testing.assert_close(out[mask], ref(x[mask]))                     # real packets: plain BN on them
+    for name in ("running_mean", "running_var", "num_batches_tracked"):
+        torch.testing.assert_close(getattr(ours, name), getattr(ref, name))
+    mean, var = x[mask].mean(0), x[mask].var(0, unbiased=False)            # padding: the same transform
+    torch.testing.assert_close(out[~mask], (x[~mask] - mean) / torch.sqrt(var + ours.eps) * ours.weight + ours.bias)
+    ours.eval()
+    torch.testing.assert_close(masked_bn(ours, x, mask), ours(x.reshape(-1, 4)).view_as(x))
+
+
+@pytest.mark.parametrize("selective", [True, False])
+def test_train_and_eval_compute_the_same_function(small_batch, selective):
+    """The Stage 1 failure on Edge-IIoTset (eval macro-F1 0.31, 0.66 with batch statistics, on the
+    training flows): v0 normalised every packet position with its own batch statistics in training
+    and with one running average in eval. Now every BN pools over all real packets, so once the
+    running averages hold this batch's statistics, eval reproduces the training-mode forward exactly."""
+    torch.manual_seed(0)
+    assert (~small_batch.mask()).any(), "the batch must contain padding"
+    model = SpikingMamba(SpikingMambaConfig(num_classes=6, d_model=16, n_layers=2, d_state=8,
+                                            selective=selective)).double()
+    batch = type(small_batch)(**{f: (v.double() if v.is_floating_point() else v)
+                                 for f, v in vars(small_batch).items()})
+    bns = [m for m in model.modules() if isinstance(m, torch.nn.BatchNorm1d) and "encoder" not in str(m)]
+    for bn in bns:
+        bn.momentum = 1.0                                   # running averages := this batch's statistics
+    model.train()
+    with torch.no_grad():
+        train_out = model(batch)
+    n = int(batch.mask().sum())
+    for bn in bns:
+        bn.running_var.mul_((n - 1) / n)                     # BN keeps the unbiased variance; training used the biased one
+    model.eval()
+    with torch.no_grad():
+        eval_out = model(batch)
+    m = batch.mask()
+    torch.testing.assert_close(eval_out.logits[m], train_out.logits[m])
+    torch.testing.assert_close(eval_out.aux["output_spike_rate"][m], train_out.aux["output_spike_rate"][m])

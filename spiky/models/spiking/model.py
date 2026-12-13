@@ -44,9 +44,10 @@ class SpikingMamba(StreamingModel):
     def forward(self, batch: Batch, return_states: bool = False) -> ModelOutput:
         s = self.encoder(batch.header, batch.raw_bytes)              # (B, L, 563)
         x = self.input_proj(s)
+        mask = batch.mask()                                          # BN statistics over real packets only
         states, rates = [], []
         for layer in self.layers:
-            y, st, rate = layer(x, return_states=return_states)
+            y, st, rate = layer(x, return_states=return_states, mask=mask)
             x = x + y
             rates.append(rate)
             if return_states:
