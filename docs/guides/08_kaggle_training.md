@@ -51,7 +51,9 @@ raise the throughput without changing what is computed:
 
 * `--per-gpu 2` runs two jobs at once on each GPU (four on a T4 x2 session, one per vCPU); a job uses about
   4.5 GB at batch 256, so two fit in a T4's 15 GB. Each job runs slower, but together they finish sooner
-  (1.56x the flows per second on the workstation's T1000).
+  (1.56x the flows per second on the workstation's T1000). **Stage 1 and the baselines only.** A Stage 2
+  job also holds the frozen teacher and needs about 7 GB, so two of them on one T4 run out of memory (this
+  killed the reference run of the first Stage 2 search, 13 Dec 2026). Use `--per-gpu 1` for Stage 2.
 * `train.compile_step=true` compiles each spiking block's per-packet step (`torch.compile`, inductor; needs
   Triton, so Linux and CUDA). Off by default; `tests/test_speed_options.py` pins that the compiled model
   gives the same outputs, spikes and gradients as the eager one.
@@ -66,13 +68,13 @@ later batch only once the benchmark shows it helps on the T4, and never part-way
 trains its candidates in parallel, picks the winner on validation macro-F1 (a candidate must beat the
 reference by more than 0.002), and carries it into the next round. Every run pins every tuned key, so a
 round's reference is the previous winner's run, reused, not retrained. `rounds.json` records each round's
-runs and the chosen values. The choices are the ones the rounds would make as separate sessions; only the
+runs and the chosen values. If a round's reference run fails, the search stops there. The choices are the ones the rounds would make as separate sessions; only the
 download, re-upload and queue between rounds are gone. Stage 2 of the spiking student:
 
 ```bash
 python scripts/kaggle/prepare.py --user <kaggle-user> --config configs/baselines/stage2.yaml \
-  --models spiking_mamba --run-root runs/stage2_tune --kernel spiky-stage2 --per-gpu 2 --bench \
-  --set train.epochs=8 train.distill.ckpt_root=ckpts --link ckpts=spiky-ckpts \
+  --models spiking_mamba --run-root runs/stage2_tune --kernel spiky-stage2 --per-gpu 1 \
+  --set train.epochs=8 train.distill.ckpt_root=ckpts train.eval_test=false --link ckpts/runs=spiky-ckpts \
   --round r1_kd:kd:train.distill.lambda_kd:1.0:0.5,2.0 \
   --round r2_state:st:train.distill.lambda_state:0.1:0.0,0.3 \
   --round r3_halt:halt:train.lambda_halt:0.1:0.05,0.3 \
