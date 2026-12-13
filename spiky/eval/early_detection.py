@@ -285,6 +285,21 @@ def _with_exact(stats: dict) -> dict:
     return stats
 
 
+EXACT_RATES = ("detected", "correct_class", "early")
+
+
+def _with_exact_rates(stats: dict) -> dict:
+    """Per-class summaries: exact (Clopper-Pearson) intervals for the flow-count rates. Inside one class the
+    stratified bootstrap is a binomial resample, so its interval collapses to a point at 0% or 100% (13 of 13
+    OS-fingerprinting flows give [100, 100]); the exact interval does not ([75.3, 100])."""
+    n = stats.get("n", 0)
+    for k in EXACT_RATES if n else ():
+        v = stats[k]["value"]
+        lo, hi = clopper_pearson(int(round(v * n)), n)
+        stats[f"{k}_exact"] = {"value": v, "lo": lo, "hi": hi}
+    return stats
+
+
 def ci(reps: np.ndarray, alpha: float = 0.05) -> tuple[float, float]:
     r = reps[~np.isnan(reps)]
     if len(r) == 0:
@@ -352,19 +367,19 @@ def evaluate_tau(po: PacketOutputs, tau: float, benign: int, class_names: list[s
             continue
         a = group_eval(attack_stats, feats, np.flatnonzero(y == c), M)
         per_all.append(a)
-        entry = {"all": summarize(*a)}
+        entry = {"all": _with_exact_rates(summarize(*a))}
         if (long & (y == c)).any():
             b = group_eval(attack_stats, feats, np.flatnonzero(long & (y == c)), M)
             per_long.append(b)
-            entry["long"] = summarize(*b)
+            entry["long"] = _with_exact_rates(summarize(*b))
         else:
             entry["long"] = {"n": 0}
         if per_class_buckets:
             entry["buckets"] = {}
             for lo, hi in buckets:
                 g = np.flatnonzero((y == c) & (L >= lo) & (L <= hi))
-                entry["buckets"][bucket_name((lo, hi))] = (summarize(*group_eval(attack_stats, feats, g, M))
-                                                           if len(g) else {"n": 0})
+                entry["buckets"][bucket_name((lo, hi))] = (
+                    _with_exact_rates(summarize(*group_eval(attack_stats, feats, g, M))) if len(g) else {"n": 0})
         res["per_class"][name] = entry
     if attack.any():
         res["pooled"] = summarize(*group_eval(attack_stats, feats, np.flatnonzero(attack), M))
@@ -384,6 +399,36 @@ def evaluate_tau(po: PacketOutputs, tau: float, benign: int, class_names: list[s
         res["buckets"][bucket_name((lo, hi))] = row
     res["decide_macro_f1"] = macro_f1(y, fa.decide_cls, len(class_names))
     return res
+
+
+# ---- paired differences between models -----------------------------------------------------------------------
+PAIRED_STATS = ("detected", "correct_class", "early", "pta_mean")
+
+
+def macro_replicates(po: PacketOutputs, tau: float, benign: int, class_names: list[str], M: np.ndarray,
+                     early_min_len: int = EARLY_MIN_LEN, long: bool = False) -> dict[str, tuple[float, np.ndarray]]:
+    """Macro-over-attack-classes point value and bootstrap replicates of PAIRED_STATS at one tau."""
+    feats = flow_features(po, flow_alerts(po, tau, benign), benign)
+    keep = po.length >= early_min_len if long else np.ones(po.n, bool)
+    parts = [group_eval(attack_stats, feats, np.flatnonzero(keep & (po.label == c)), M)
+             for c in range(len(class_names)) if c != benign and (keep & (po.label == c)).any()]
+    out = {}
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", category=RuntimeWarning)
+        for k in PAIRED_STATS:
+            out[k] = (float(np.nanmean([p[0][k] for p in parts])), np.nanmean(np.stack([p[1][k] for p in parts]), 0))
+    return out
+
+
+def paired_difference(a: dict[str, tuple[float, np.ndarray]], b: dict[str, tuple[float, np.ndarray]]) -> dict:
+    """a - b with a bootstrap interval. Valid only when a and b were computed with the same resamples M on the
+    same flows (one split): the replicate-wise difference then carries the pairing."""
+    out = {}
+    for k in a:
+        d = a[k][1] - b[k][1]
+        lo, hi = ci(d)
+        out[k] = {"value": a[k][0] - b[k][0], "lo": lo, "hi": hi}
+    return out
 
 
 # ---- tau selection (validation only) ---------------------------------------------------------------------------

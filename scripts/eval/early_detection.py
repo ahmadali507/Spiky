@@ -157,9 +157,11 @@ def far_cell(b: dict) -> str:
 
 
 def stat_row(name: str, s: dict) -> str:
+    """One group's row; per-class rows show the exact interval of their rates (pooled rows: bootstrap)."""
     if not s.get("n"):
         return f"| {name} | 0 | | | | | | | | |"
-    return (f"| {name} | {s['n']} | {pct(s['detected'])} | {pct(s['correct_class'])} | {pct(s['early'])} | "
+    r = {k: s.get(f"{k}_exact", s[k]) for k in ("detected", "correct_class", "early")}
+    return (f"| {name} | {s['n']} | {pct(r['detected'])} | {pct(r['correct_class'])} | {pct(r['early'])} | "
             f"{num(s['pta_mean'])} | {num(s['pta_median'], 0, False)} | {num(s['pta_p90'], 0, False)} | "
             f"{num(s['pta_frac_mean'])} | {pct(s['end_detected'], ci=False)} |")
 
@@ -178,7 +180,9 @@ def render(all_res: dict) -> str:
          "`spiky/eval/early_detection.py`, ADR 0012. Monitor policy: an attack alarm is a packet with "
          "p_halt > tau and an attack class; the first alarm is the alert. Every tau below was chosen on "
          f"validation; test is read at it. 95% bootstrap CIs over flows ({any_res['n_boot']} replicates, seed "
-         f"{any_res['boot_seed']}, stratified by class x length bucket) on test. Rates in %. 'Long' = flows with "
+         f"{any_res['boot_seed']}, stratified by class x length bucket) on test; per-class detected / correct class / "
+         "early and false-alarm counts carry exact (Clopper-Pearson) intervals instead. Rates in %. 'Long' = flows "
+         "with "
          f">= {any_res['early_min_len']} stored packets.", "",
          "## Class counts", "", "| class | val | test | val long | test long |", "|---|---:|---:|---:|---:|"]
     cc, lc = any_res["class_counts"], any_res["long_class_counts"]
@@ -269,6 +273,18 @@ def render(all_res: dict) -> str:
         L.append("")
         L.append("Columns without 'long' are macro over attack classes, all flows. tau = 0: every packet counts "
                  "(alert on the first attack-class prediction; the halting head is not used).")
+    if all_res.get("paired"):
+        pr = all_res["paired"]
+        L += ["", f"## Paired differences: {pr['reference']} minus each model ({pr['split']})", "",
+              "Each model at its own validation-selected headline tau; macro over attack classes; percentage points "
+              "(packets for packets to alert); 95% paired bootstrap interval (same resamples for both models). An "
+              "interval that excludes 0 is a difference on this split and seed, not across seeds.", "",
+              "| model | detected | correct class | early | packets to alert | detected, long | correct class, long "
+              "| early, long | packets to alert, long |", "|---|---:|---:|---:|---:|---:|---:|---:|---:|"]
+        for lb, d in pr["diffs"].items():
+            cells = [pct(d[g][k], 1) if k != "pta_mean" else num(d[g][k], 2)
+                     for g in ("all", "long") for k in ed.PAIRED_STATS]
+            L.append(f"| {lb} | " + " | ".join(cells) + " |")
     L += ["", "## Reproduction of the stored harness numbers", "",
           "Recomputed here from the checkpoint against the run's own eval_<split>.json (written where it was "
           f"trained). Halting = decide-once at tau = {REPRO_TAU}.", "",
@@ -338,6 +354,23 @@ def figure(all_res: dict, out: Path) -> Path | None:
     return path
 
 
+def paired_section(all_res: dict, kept: dict, mult: dict, split: str, benign: int, classes: list[str],
+                   early_min_len: int) -> dict:
+    """First run minus every other run, each at its own validation-selected headline tau, on `split`, with
+    paired bootstrap intervals (same resamples for both)."""
+    labels = list(kept)
+    reps = {}
+    for lb in labels:
+        e = all_res["runs"][lb]["early"]
+        tau = e["operating_points"][e["headline_rule"]]["tau"]
+        reps[lb] = {g: ed.macro_replicates(kept[lb][split], tau, benign, classes, mult[split], early_min_len,
+                                           long=(g == "long")) for g in ("all", "long")}
+    ref = labels[0]
+    return {"reference": ref, "split": split,
+            "diffs": {lb: {g: ed.paired_difference(reps[ref][g], reps[lb][g]) for g in ("all", "long")}
+                      for lb in labels[1:]}}
+
+
 # ---- main ---------------------------------------------------------------------------------------------------------
 def main(argv: list[str]) -> dict:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -382,6 +415,7 @@ def main(argv: list[str]) -> dict:
     out.mkdir(parents=True, exist_ok=True)
     ci_splits = tuple(s for s in a.splits if s != "val")
     mult: dict[str, np.ndarray] = {}
+    kept: dict[str, dict[str, ed.PacketOutputs]] = {}
     ref: dict[str, tuple[np.ndarray, np.ndarray]] = {}
     try:
         commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True,
@@ -432,11 +466,14 @@ def main(argv: list[str]) -> dict:
         (out / label).mkdir(parents=True, exist_ok=True)
         (out / label / "early_detection.json").write_text(json.dumps(entry, indent=2), encoding="utf-8")
         all_res["runs"][label] = entry
+        kept[label] = outputs
         op = res["operating_points"][res["headline_rule"]]
         last = ci_splits[-1] if ci_splits else "val"
         print(f"[early] {label}: tau {op['tau']:g} (val) -> {last} FAR "
               f"{100 * op[last]['benign']['false_alarm_flow']['value']:.2f}% detected (macro, long) "
               f"{100 * op[last].get('macro_long', {}).get('detected', {}).get('value', float('nan')):.1f}%")
+    if len(kept) > 1 and ci_splits:
+        all_res["paired"] = paired_section(all_res, kept, mult, ci_splits[-1], benign, classes, a.early_min_len)
     (out / "early_detection.json").write_text(json.dumps(all_res, indent=2), encoding="utf-8")
     md = render(all_res)
     (out / "early_detection.md").write_text(md, encoding="utf-8")

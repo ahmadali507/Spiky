@@ -87,6 +87,8 @@ def test_group_statistics_and_false_alarms():
     assert b["decide_false_alarm"] == 0.5 and b["end_false_alarm"] == 0.0
     res = ed.evaluate_tau(po, TAU, BENIGN, NAMES, early_min_len=5)
     assert res["per_class"]["A"]["long"]["n"] == 1 and res["per_class"]["B"]["long"]["n"] == 0
+    a_ex = res["per_class"]["A"]["all"]["detected_exact"]                 # 2 of 2 detected: not a [1, 1] interval
+    assert a_ex["value"] == 1.0 and a_ex["hi"] == 1.0 and a_ex["lo"] == pytest.approx(0.158, abs=1e-3)
     assert res["benign"]["false_alarm_flow"]["value"] == 0.5 and res["benign"]["false_alarm_flows"] == 1
     ex = res["benign"]["false_alarm_flow_exact"]
     assert ex["lo"] == pytest.approx(0.0126, abs=1e-3) and ex["hi"] == pytest.approx(0.9874, abs=1e-3)
@@ -240,6 +242,22 @@ def test_bootstrap_keeps_strata_is_seeded_and_brackets_the_estimate():
         assert d["lo"] <= d["value"] <= d["hi"] and d["lo"] < d["hi"]
 
 
+def test_paired_difference_of_a_model_with_itself_is_zero_and_with_another_brackets_the_gap():
+    rng = np.random.default_rng(5)
+    N = 500
+    label, length = rng.integers(0, 3, N), rng.integers(1, 20, N)
+    a = ed.PacketOutputs(rng.integers(0, 3, (N, 20)), rng.random((N, 20)), length, label, None)
+    b = ed.PacketOutputs(rng.integers(0, 3, (N, 20)), rng.random((N, 20)), length, label, None)
+    M = ed.bootstrap_multiplicities(ed.strata_of(label, length), n_boot=200, seed=0)
+    ra, rb = (ed.macro_replicates(x, 0.5, BENIGN, NAMES, M) for x in (a, b))
+    same = ed.paired_difference(ra, ra)
+    assert all(d["value"] == 0 and d["lo"] == 0 and d["hi"] == 0 for d in same.values())
+    diff = ed.paired_difference(ra, rb)
+    for k, d in diff.items():
+        assert d["lo"] <= d["value"] <= d["hi"], k
+        assert d["value"] == pytest.approx(ra[k][0] - rb[k][0])
+
+
 def _load_script():
     spec = importlib.util.spec_from_file_location("early_detection_script", ROOT / "scripts" / "eval" /
                                                   "early_detection.py")
@@ -262,10 +280,16 @@ def test_script_end_to_end_on_a_synthetic_checkpoint(tmp_path):
     cfg = {"model": mcfg, "data": {"dir": str(data), "name": "synthetic_v1", "shortcut_features": "relative",
                                    "label_key": "label"}, "seed": 0}
     torch.save({"model": model.state_dict(), "config": cfg, "num_classes": len(CLASSES), "epoch": 0}, run / "best.pt")
+    run2 = tmp_path / "other" / "best.pt"
+    run2.parent.mkdir()
+    torch.manual_seed(1)
+    model2 = build_model("mamba_teacher", len(CLASSES), **{k: v for k, v in mcfg.items() if k != "name"})
+    torch.save({"model": model2.state_dict(), "config": cfg, "num_classes": len(CLASSES), "epoch": 0}, run2)
     script = _load_script()
     out, report = tmp_path / "out", tmp_path / "docs" / "report.md"
     argv = ["--run-root", str(tmp_path / "runs"), "--models", "mamba_teacher", "--dataset", "synthetic",
-            "--device", "cpu", "--n-boot", "30", "--out", str(out), "--report", str(report), "--no-figure"]
+            "--device", "cpu", "--n-boot", "30", "--out", str(out), "--report", str(report), "--no-figure",
+            f"other={run2}"]
     res = script.main(argv)
     entry = res["runs"]["mamba_teacher"]
     early = entry["early"]
@@ -278,6 +302,8 @@ def test_script_end_to_end_on_a_synthetic_checkpoint(tmp_path):
     for f in ("early_detection.json", "early_detection.md", "mamba_teacher/outputs_val.npz",
               "mamba_teacher/outputs_test.npz", "mamba_teacher/early_detection.json"):
         assert (out / f).exists(), f
-    assert report.read_text(encoding="utf-8").startswith("# RQ2 early detection")
+    md = report.read_text(encoding="utf-8")
+    assert md.startswith("# RQ2 early detection") and "## Paired differences: other minus each model" in md
+    assert set(res["paired"]["diffs"]) == {"mamba_teacher"} and res["paired"]["reference"] == "other"
     again = script.main(argv + ["--reuse-outputs"])                            # cached outputs, same numbers
     assert json.dumps(again["runs"]["mamba_teacher"]["early"], sort_keys=True) == json.dumps(early, sort_keys=True)
