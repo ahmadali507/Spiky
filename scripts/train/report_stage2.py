@@ -55,6 +55,21 @@ def model_row(label: str, run: Path) -> dict | None:
     return row
 
 
+def rounds_lines(r: dict) -> list[str]:
+    """The tuning table of a chained search (scripts/kaggle/run_batch.py writes rounds.json): one row per run,
+    validation macro-F1 only, the reference of each round marked, and the values carried into the final runs."""
+    lines = ["## Stage 2 tuning (validation macro-F1 only; rounds in plan order, each winner carried forward)", "",
+             "| round | setting | value | val macro-F1 | |", "|---|---|---:|---:|---|"]
+    for rd in r["rounds"]:
+        for x in rd["runs"]:
+            mark = ("reference" if x.get("reference") else "") + (", chosen" if x["value"] == rd["winner"] else "")
+            f1 = x.get("val_macro_f1")
+            lines.append(f"| {rd['round']} | `{rd['key']}` | {x['value']} | "
+                         f"{'failed' if f1 is None else f'{f1:.4f}'} | {mark.strip(', ')} |")
+    lines += ["", "Chosen for the final runs: " + ", ".join(f"`{k}` = {v}" for k, v in r["chosen"].items()), ""]
+    return lines
+
+
 def fmt(v, nd=3):
     return "—" if v is None else (f"{v:.{nd}f}" if isinstance(v, float) else str(v))
 
@@ -62,7 +77,8 @@ def fmt(v, nd=3):
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--run", action="append", default=[], metavar="LABEL=ROOT")
-    ap.add_argument("--tuning", default=None, help="folder of tuning rounds (each with selection.json)")
+    ap.add_argument("--tuning", default=None,
+                    help="tuning output: a folder with rounds.json (chained search), else one selection.json per round")
     ap.add_argument("--dataset", default="edge_iiotset")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--out", required=True)
@@ -104,7 +120,10 @@ def main() -> int:
         for r in sorted(done, key=lambda x: -(x["f1"] or 0)):
             lines.append(f"| {r['label']} | {r['model']} | "
                          + " | ".join(fmt(r["per_class"].get(c), 2) for c in classes) + " |")
-    if a.tuning and Path(a.tuning).exists():
+    rounds = Path(a.tuning) / "rounds.json" if a.tuning else None
+    if rounds and rounds.exists():
+        lines += ["", *rounds_lines(json.loads(rounds.read_text(encoding="utf-8")))]
+    elif a.tuning and Path(a.tuning).exists():
         lines += ["", "## Stage 2 tuning (validation macro-F1 only; plan order kd, state, halt, sparse)", ""]
         for rd in sorted(p for p in Path(a.tuning).iterdir() if (p / "selection.json").exists()):
             sel = json.loads((rd / "selection.json").read_text(encoding="utf-8"))
