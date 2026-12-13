@@ -76,13 +76,16 @@ end". Those numbers do not answer RQ2:
 7. *Uncertainty.* Percentile bootstrap 95% CIs over flows, 1,000 replicates, seed 0, stratified by (class,
    length bucket) so every stratum keeps its size (the splits are capped per class by design, ADR 0007). One
    set of resamples per split is shared by every tau, group and model, so two models' numbers are paired.
-   Class counts are printed with every table.
+   Class counts are printed with every table. Inside one class the stratified bootstrap is a binomial
+   resample, so its interval collapses to a point when every flow (or none) succeeds; per-class detected,
+   correct-class and early rates and the false-alarm count therefore carry exact (Clopper-Pearson) 95%
+   intervals instead (13 of 13 gives [75.3%, 100%], not [100%, 100%]). Macro averages keep the bootstrap
+   interval and inherit that optimism from their small classes.
 
 **Consequences.**
 
-* A zero false-alarm count gives a degenerate bootstrap interval ([0, 0]); the reports add the exact
-  (Clopper-Pearson) 95% interval for the flow-level false-alarm rate, whose upper end for 0 of 50,000 is about
-  0.007%.
+* A zero false-alarm count gives a degenerate bootstrap interval ([0, 0]); the exact interval for 0 of
+  50,000 Normal flows reaches about 0.007%.
 
 * "Packets to alert" in the RQ2 tables means packets until the first *attack* alarm. The harness's "mean
   packets to alert" and "fraction alerted before the end" keep their meaning (first halt of any class) and are
