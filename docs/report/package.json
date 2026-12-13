@@ -1,0 +1,7 @@
+{
+  "name": "spiky-report",
+  "private": true,
+  "description": "Builds the project report (docx)",
+  "scripts": { "build": "node build_report.js" },
+  "dependencies": { "docx": "^9.16.2" }
+}
