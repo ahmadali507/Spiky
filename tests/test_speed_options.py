@@ -126,3 +126,28 @@ def test_chained_rounds_pick_on_validation_and_carry_the_winner(tmp_path, monkey
     assert out["chosen"] == {"train.distill.lambda_kd": 2.0, "train.distill.lambda_state": 0.1,
                              "train.lambda_halt": 0.3}
     assert out["winner_run"] == "runs/stage2_tune/r3_halt/halt0.3"
+
+
+def test_runner_kills_a_job_still_running_at_the_deadline(tmp_path, monkeypatch):
+    """A job that would outlive the session is stopped at KILL_AFTER_H, so the runner still packs the
+    outputs of every finished job before Kaggle's 12 h limit ends the session."""
+    import queue
+    import time
+
+    rb = _runner()
+    src, work = tmp_path / "src", tmp_path / "work"
+    (src / "scripts" / "baselines").mkdir(parents=True)
+    (src / "scripts" / "baselines" / "run_baselines.py").write_text("import time\ntime.sleep(60)\n")
+    (work / "logs").mkdir(parents=True)
+    monkeypatch.setattr(rb, "SRC", src)
+    monkeypatch.setattr(rb, "WORK", work)
+    monkeypatch.setattr(rb, "T0", time.time())
+    monkeypatch.setattr(rb, "KILL_AFTER_H", 2 / 3600)
+    jobs: queue.Queue = queue.Queue()
+    jobs.put({"name": "slow", "model": "m", "ds": "d", "key": "label", "seeds": [0], "run_root": "r", "set": []})
+    results: list = []
+    t = time.time()
+    rb.worker(0, "GPU0", jobs, results, None)
+    assert time.time() - t < 30
+    assert results == [{"job": "slow", "gpu": "GPU0", "rc": -9, "hours": results[0]["hours"]}]
+    assert "KILLED slow" in (work / "progress.log").read_text()

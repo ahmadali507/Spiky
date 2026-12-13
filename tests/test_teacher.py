@@ -52,3 +52,35 @@ def test_ablation_flags(small_batch):
     for kw in (dict(use_bytes=False), dict(use_header=False), dict(mask_shortcut_features=True)):
         m = MambaTeacher(MambaConfig(num_classes=6, **kw)).eval()
         assert m(small_batch).logits.shape[-1] == 6
+
+
+def test_scan_unbind_matches_indexed_reference():
+    """The scan steps through unbound slices (fast backward); values and gradients must equal the
+    textbook indexed loop h_t = Abar_t h_{t-1} + (dt_t B_t) x_t, y_t = <C_t, h_t> + D x_t."""
+    torch.manual_seed(0)
+    block = MambaTeacher(MambaConfig(num_classes=4, d_model=16, n_layers=1, d_state=4)).layers[0]
+    Bsz, L, di, ds = 3, 7, block.cfg.d_inner, block.cfg.d_state
+    x, dt = torch.randn(Bsz, L, di, requires_grad=True), torch.rand(Bsz, L, di, requires_grad=True)
+    Bm, Cm = torch.randn(Bsz, L, ds, requires_grad=True), torch.randn(Bsz, L, ds, requires_grad=True)
+
+    def reference():
+        Abar = torch.exp(dt.unsqueeze(-1) * block.A())
+        Bx = (dt * x).unsqueeze(-1) * Bm.unsqueeze(2)
+        h, ys, hs = x.new_zeros(Bsz, di, ds), [], []
+        for t in range(L):
+            h = Abar[:, t] * h + Bx[:, t]
+            ys.append((h * Cm[:, t].unsqueeze(1)).sum(-1))
+            hs.append(h)
+        return torch.stack(ys, 1) + x * block.D, h, torch.stack(hs, 1)
+
+    outs = []
+    for fn in (reference, lambda: block.scan(x, dt, Bm, Cm, return_states=True)):
+        y, h, hs = fn()
+        grads = torch.autograd.grad((y.square().sum() + hs.sum()), (x, dt, Bm, Cm, block.A_log, block.D))
+        outs.append((y, h, hs, grads))
+    (y0, h0, hs0, g0), (y1, h1, hs1, g1) = outs
+    torch.testing.assert_close(y1, y0)
+    torch.testing.assert_close(h1, h0)
+    torch.testing.assert_close(hs1, hs0)
+    for a, b in zip(g1, g0, strict=True):
+        torch.testing.assert_close(a, b)

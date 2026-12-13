@@ -37,6 +37,8 @@ INPUT = Path(os.environ.get("SPIKY_KAGGLE_INPUT", "/kaggle/input"))      # overr
 WORK = Path(os.environ.get("SPIKY_KAGGLE_WORK", "/kaggle/working"))
 SRC = WORK / "spiky"
 STOP_STARTING_AFTER_H = 10.5          # a Kaggle session ends at 12 h; a job started later may not finish
+KILL_AFTER_H = 11.5                   # stop jobs still running then, so the outputs are packed before Kaggle's
+                                      # 12 h limit ends the session (a killed session may keep no output at all)
 # rough GPU hours per job on a T4 (Edge-IIoTset = 1; TON_IoT has ~2.9x its train flows): longest first
 COST = {"spiking_mamba": 6.0, "spiking_ssm_nonselective": 6.0,
         "mamba_teacher": 3.0, "mamba_fixed_k": 3.0, "snn": 2.5, "transformer": 0.7, "cnn_lstm": 0.5,
@@ -177,7 +179,14 @@ def worker(gpu: int, label: str, jobs: queue.Queue, results: list, config: str |
                *(["--set", *job["set"]] if job["set"] else [])]
         env = {**ENV, "CUDA_VISIBLE_DEVICES": str(gpu)}
         with open(WORK / "logs" / f"{name}.log", "w", encoding="utf-8") as f:
-            rc = subprocess.run(cmd, cwd=SRC, env=env, stdout=f, stderr=subprocess.STDOUT).returncode
+            p = subprocess.Popen(cmd, cwd=SRC, env=env, stdout=f, stderr=subprocess.STDOUT)
+            try:
+                rc = p.wait(timeout=max(1.0, KILL_AFTER_H * 3600 - (time.time() - T0)))
+            except subprocess.TimeoutExpired:
+                p.kill()
+                p.wait()
+                rc = -9
+                log(f"{label} KILLED {name}: still running at {KILL_AFTER_H} h, packing the outputs instead")
         row = {"job": name, "gpu": label, "rc": rc, "hours": round((time.time() - t) / 3600, 3)}
         results.append(row)
         with LOCK, open(WORK / "jobs.jsonl", "a", encoding="utf-8") as f:

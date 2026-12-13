@@ -115,9 +115,12 @@ class MambaBlock(nn.Module):
         Abar = torch.exp(dt.unsqueeze(-1) * A)                 # (B, L, di, ds)
         Bx = (dt * x).unsqueeze(-1) * B.unsqueeze(2)           # (B, L, di, ds)  (dt*B) x
         ys, hs = [], []
-        for t in range(L):
-            h = Abar[:, t] * h + Bx[:, t]
-            ys.append((h * Cm[:, t].unsqueeze(1)).sum(-1))     # <C_t, h_t> over d_state
+        # unbind, not Abar[:, t]: the backward of an index materialises a zero tensor of the full
+        # (B, L, d_inner, d_state) size at every step (~130 MB each at batch 256), which made training
+        # several times slower; unbind's backward stacks the step gradients once. Same values.
+        for a_t, b_t, c_t in zip(Abar.unbind(1), Bx.unbind(1), Cm.unbind(1), strict=True):
+            h = a_t * h + b_t
+            ys.append((h * c_t.unsqueeze(1)).sum(-1))          # <C_t, h_t> over d_state
             if return_states:
                 hs.append(h)
         y = torch.stack(ys, 1) + x * self.D
