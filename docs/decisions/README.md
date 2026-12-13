@@ -15,3 +15,4 @@ numbered. Add one whenever a design question is settled in a sync.
 | [0008](0008-shortcut-view-and-evaluation-protocol.md) | One input view for every model (`data.shortcut_features: relative` TTL / window); macro-F1 over present classes; weighted metrics; cross-dataset protocol in the runner |
 | [0009](0009-edge-iiotset-only.md) | Edge-IIoTset only: TON_IoT neither trained nor tested on; batches on fine labels; Stage 1 students in the first batch |
 | [0010](0010-pooled-batchnorm-phased-block.md) | Spiking block BNs pool statistics over real packets (train = eval); whole-sequence forward in phases; Version 7 Stage 1 retrained |
+| [0011](0011-softplus-dt.md) | dt = clamp(softplus(raw)) as in the teacher: the identity-slope clamp made the dt gradient grow like 1/dt and destabilised the selective student |

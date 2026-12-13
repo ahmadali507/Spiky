@@ -4,7 +4,7 @@ One block, per packet t, with s_t the block's input spikes (d_model binary):
 
     x_t, z_t   = in_proj(s_t)                         spikes in -> accumulates only
     x_t        -> LIF_x -> spikes -> causal depthwise conv (k taps, spikes in) -> LIF_conv -> c_t
-    dt_t, B_t, C_t = selectivity(c_t)                 8-bit projections of spikes; dt by a clamp, not softplus
+    dt_t, B_t, C_t = selectivity(c_t)                 8-bit projections of spikes; dt = clamp(softplus(.)) (ADR 0011)
     k_t        = clamp(round(-log2(1 - exp(dt_t A))), 1, 8)       straight-through estimator
     u_t        = u_{t-1} - (u_{t-1} >> k_t) + (dt_t B_t) c_t     the corrected shift-leak scan
     y_t        = <C_t, u_t> + D c_t                    the only multiplier path (INT8 x INT16 later)
@@ -73,7 +73,8 @@ class SpikingMambaConfig:
     dt_min: float = 1e-3             # init range of dt (log-uniform), as in the teacher
     dt_max: float = 1e-1
     dt_floor: float = 1e-4           # lower clamp of dt (keeps abar < 1)
-    dt_clip: float = 0.5             # upper clamp of dt: the piecewise-linear softplus replacement
+    dt_clip: float = 0.5             # upper clamp of dt
+    dt_param: str = "softplus"       # dt = clamp(softplus(raw)) as the teacher (ADR 0011) | "clamp" (v0)
     selective: bool = True           # False -> non-selective spiking SSM (RQ1 control)
     beta_form: str = "shift_leak"    # "shift_leak" (beta = 1 - 2^-k) | "naive" (beta = 2^-k): Phase 5 ablation
     reset_on: str = "output"         # "output" (plan 3.5) | "state": Phase 5 ablation
@@ -104,6 +105,7 @@ class SpikingMambaConfig:
     def __post_init__(self):
         assert self.beta_form in ("shift_leak", "naive"), self.beta_form
         assert self.reset_on in ("output", "state"), self.reset_on
+        assert self.dt_param in ("softplus", "clamp"), self.dt_param
 
 
 def masked_bn(bn: nn.BatchNorm1d, x: Tensor, mask: Tensor | None) -> Tensor:
@@ -202,9 +204,25 @@ class SpikingMambaBlock(nn.Module):
         self.out_proj = nn.Linear(di, d, bias=False)               # spikes in: accumulates
 
     def _dt_init(self, di: int) -> Tensor:
+        """Raw values whose dt is log-uniform in [dt_min, dt_max] (Mamba's init): the inverse softplus
+        for dt_param="softplus", dt itself for "clamp"."""
         cfg = self.cfg
         dt = torch.exp(torch.rand(di) * (math.log(cfg.dt_max) - math.log(cfg.dt_min)) + math.log(cfg.dt_min))
-        return dt.clamp(min=cfg.dt_floor)
+        return self.raw_for_dt(dt.clamp(min=cfg.dt_floor))
+
+    def raw_for_dt(self, dt: Tensor | float) -> Tensor:
+        """The raw pre-activation whose dt (inside [dt_floor, dt_clip]) is `dt`: inverse of `dt_of`."""
+        dt = torch.as_tensor(dt, dtype=torch.float32)
+        return dt + torch.log(-torch.expm1(-dt)) if self.cfg.dt_param == "softplus" else dt
+
+    def dt_of(self, raw: Tensor) -> Tensor:
+        """dt from its raw pre-activation. "softplus": clamp(softplus(raw)); for small dt the softplus slope
+        is ~dt, which cancels the 1/dt of d k / d dt, so the raw gradient stays O(1) (ADR 0011). "clamp"
+        (v0): clamp(raw) with slope 1, whose raw gradient grows like 1/dt. At inference either is a 256-entry
+        table of the 8-bit pre-activation, like the k table."""
+        cfg = self.cfg
+        x = F.softplus(raw) if cfg.dt_param == "softplus" else raw
+        return clamp_ste(x, cfg.dt_floor, cfg.dt_clip)
 
     # ---- pieces --------------------------------------------------------------------------
     def A(self) -> Tensor:
@@ -214,16 +232,16 @@ class SpikingMambaBlock(nn.Module):
         """c (..., d_inner) conv spikes -> dt (..., d_inner), B (..., d_inner|1, d_state), C (same);
         the leading axes are (B,) for one packet or (B, L) for a whole sequence.
 
-        Selective: projections of the spikes, dt through the clamp (PWL softplus).
+        Selective: projections of the spikes, dt through `dt_of`.
         Non-selective: the parameters, broadcast over the batch; nothing depends on c.
         """
         cfg = self.cfg
         if cfg.selective:
             r, ds = cfg.dt_rank_, cfg.d_state
             dt_lo, Bm, Cm = torch.split(self.x_proj(c), [r, ds, ds], dim=-1)
-            dt = clamp_ste(self.dt_proj(dt_lo), cfg.dt_floor, cfg.dt_clip)
+            dt = self.dt_of(self.dt_proj(dt_lo))
             return dt, Bm.unsqueeze(-2), Cm.unsqueeze(-2)
-        dt = clamp_ste(self.dt_param, cfg.dt_floor, cfg.dt_clip).expand_as(c)
+        dt = self.dt_of(self.dt_param).expand_as(c)
         return dt, self.B_param, self.C_param
 
     def shift_amounts(self, dt: Tensor) -> Tensor:

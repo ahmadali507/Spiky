@@ -146,7 +146,7 @@ def test_naive_beta_forgets_and_shift_leak_remembers():
     for form, sink in (("shift_leak", alive), ("naive", dead)):
         blk = SpikingMambaBlock(_small(beta_form=form, selective=False))
         with torch.no_grad():
-            blk.dt_param.fill_(1e-3)                                 # abar ~ 1 -> k = 8 everywhere
+            blk.dt_param.fill_(blk.raw_for_dt(1e-3).item())         # dt = 1e-3: abar ~ 1 -> k = 8 everywhere
         u = torch.zeros(1, blk.cfg.d_inner, blk.cfg.d_state)
         c = torch.ones(1, blk.cfg.d_inner)
         dt, Bm, Cm = blk.selectivity(c)
@@ -270,3 +270,31 @@ def test_train_and_eval_compute_the_same_function(small_batch, selective):
     m = batch.mask()
     torch.testing.assert_close(eval_out.logits[m], train_out.logits[m])
     torch.testing.assert_close(eval_out.aux["output_spike_rate"][m], train_out.aux["output_spike_rate"][m])
+
+
+@pytest.mark.parametrize("dt_param", ["softplus", "clamp"])
+def test_dt_of_inverts_and_bounds(dt_param):
+    blk = SpikingMambaBlock(_small(dt_param=dt_param))
+    dts = torch.tensor([1e-4, 1e-3, 0.05, 0.5])
+    torch.testing.assert_close(blk.dt_of(blk.raw_for_dt(dts)), dts, rtol=1e-4, atol=1e-7)
+    assert blk.dt_of(torch.tensor([-50.0, 50.0])).tolist() == pytest.approx([blk.cfg.dt_floor, blk.cfg.dt_clip], rel=0.02)
+    init = blk.dt_of(blk.dt_proj.bias.detach())                    # log-uniform init lands in [dt_min, dt_max]
+    assert init.min() >= blk.cfg.dt_min * 0.99 and init.max() <= blk.cfg.dt_max * 1.01
+
+
+def test_softplus_dt_keeps_the_raw_gradient_bounded_at_small_dt():
+    """ADR 0011: d k / d dt grows like 1/dt. Through softplus (slope ~dt at small dt) the gradient on the raw
+    pre-activation stays O(1); through the v0 identity-slope clamp it grows like 1/dt (the Edge-IIoTset
+    Stage 1 instability: dt_proj carried up to 99 % of a gradient norm of 20-4000)."""
+    from spiky.models.spiking.shift_leak import k_from_dtA
+
+    grads = {}
+    for form in ("softplus", "clamp"):
+        blk = SpikingMambaBlock(_small(dt_param=form))
+        raw = blk.raw_for_dt(torch.tensor([5e-3, 5e-2, 4e-1])).requires_grad_()
+        A = -torch.ones(3, 1)                                      # k = -log2(1 - exp(-dt)): 7.6, 4.3, 1.6, inside [1, 8]
+        k_from_dtA(blk.dt_of(raw), A).sum().backward()
+        grads[form] = raw.grad.abs()
+    assert grads["clamp"][0] > 50 * grads["clamp"][2]              # 1/dt growth
+    assert grads["softplus"].max() < 2.0 and grads["softplus"][0] < grads["clamp"][0] / 50
+

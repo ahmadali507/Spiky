@@ -11,6 +11,7 @@ model:
   dt_max: 0.1
   dt_floor: 0.0001
   dt_clip: 0.5
+  dt_param: softplus         # v0: clamp (ADR 0011)
   selective: true
   beta_form: shift_leak      # ablation: naive
   reset_on: output           # ablation: state
