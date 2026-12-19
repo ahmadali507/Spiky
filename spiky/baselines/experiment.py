@@ -3,7 +3,6 @@
 One job is one (model, dataset, seed). `run_job` composes
 
     configs/train/baseline.yaml  +  configs/model/<model>.yaml  +  configs/data/<dataset>.yaml
-    (+ configs/baselines/tuned/<model>.yaml when the random search has written one)
 
 trains the model, evaluates the best-validation checkpoint on the requested splits with
 `spiky.eval.harness` and writes everything under `<run_root>/<dataset>/<model>/seed<k>/`:
@@ -47,13 +46,12 @@ from spiky.utils.checkpoint import load_checkpoint
 from spiky.utils.config import REPO_ROOT, load_config
 
 XGBOOST = "xgboost_prefix"
-CROSS_DATASETS = ("edge_iiotset", "cic_iot2023")      # RQ4 targets, when built; TON_IoT dropped (ADR 0009)
+CROSS_DATASETS = ("edge_iiotset",)      # RQ4 test targets, when built (ADR 0013: Edge-IIoTset only)
 BASELINES = (XGBOOST, "cnn_lstm", "transformer", "snn")          # Person A's four (plan Section 8.1)
 REFERENCE_MODELS = ("mamba_teacher", "mamba_fixed_k")            # Person B's RQ1 anchor and RQ2 control
 # config file per model name when it is not configs/model/<name>.yaml
 MODEL_CONFIG = {XGBOOST: "configs/model/xgboost.yaml", "mamba_fixed_k": "configs/model/mamba_fixed_k5.yaml"}
 DEFAULT_TRAIN_CONFIG = "configs/train/baseline.yaml"
-DEFAULT_TUNED_DIR = "configs/baselines/tuned"
 RUN_FILES = ("config.yaml", "config.json", "metrics.jsonl", "metrics.csv", "best.pt", "last.pt", "result.json",
              "error.txt", "xgboost_meta.json")
 
@@ -117,32 +115,26 @@ def nest(flat: dict[str, Any]) -> dict:
 
 
 def compose_config(job: Job, *, train_config: str | Path = DEFAULT_TRAIN_CONFIG,
-                   run_root: str | Path = "runs/baselines", tuned_dir: str | Path | None = DEFAULT_TUNED_DIR,
-                   overrides: dict[str, Any] | None = None, name: str | None = None) -> DictConfig:
-    """The full config of one job. Later sources win: train defaults < model < data < tuned < overrides."""
+                   run_root: str | Path = "runs/baselines", overrides: dict[str, Any] | None = None,
+                   name: str | None = None) -> DictConfig:
+    """The full config of one job. Later sources win: train defaults < model < data < overrides."""
     for path in (model_config_path(job.model), data_config_path(job.dataset)):
         if not path.exists():
             raise FileNotFoundError(f"{job.name}: config file {path} does not exist")
     cfg = OmegaConf.merge(load_config(train_config), load_config(model_config_path(job.model)),
                           load_config(data_config_path(job.dataset)))
-    tuned = repo_path(tuned_dir) / f"{job.model}.yaml" if tuned_dir else None
-    used_tuned = bool(tuned and tuned.exists())
-    if used_tuned:
-        t = OmegaConf.load(tuned)
-        cfg = OmegaConf.merge(cfg, {k: t[k] for k in ("model", "train") if k in t})
     if overrides:
         cfg = OmegaConf.merge(cfg, nest(overrides))
     cfg = OmegaConf.merge(cfg, {"seed": job.seed, "name": name or job.name, "run_dir": str(run_root),
                                 "model": {"name": job.model},
-                                "baseline": {"model": job.model, "dataset": job.dataset,
-                                             "tuned_config": str(tuned) if used_tuned else None}})
+                                "baseline": {"model": job.model, "dataset": job.dataset}})
     return cfg
 
 
 # ---- datasets -------------------------------------------------------------------------------
 def dataset_status(data_dir: str | Path, deep: bool = False) -> tuple[bool, str]:
     """(ready, reason). The cheap check looks at the files and meta.json; `deep=True` also runs the
-    full contract validation over every split (reads the arrays: minutes on CIC-IoT2023)."""
+    full contract validation over every split (reads the arrays)."""
     d = Path(data_dir)
     missing = [f for f in (*[f"{s}.npz" for s in SPLITS], "meta.json") if not (d / f).exists()]
     if missing:
@@ -307,12 +299,12 @@ def _run_xgboost(cfg: DictConfig, run_dir: Path, eval_splits: tuple[str, ...]) -
 
 
 def run_job(job: Job, *, train_config: str | Path = DEFAULT_TRAIN_CONFIG, run_root: str | Path = "runs/baselines",
-            tuned_dir: str | Path | None = DEFAULT_TUNED_DIR, overrides: dict[str, Any] | None = None,
+            overrides: dict[str, Any] | None = None,
             name: str | None = None, eval_splits: Iterable[str] = ("val", "test"), eval_cfg: dict | None = None,
             force: bool = False) -> dict:
     """Train and evaluate one job. Returns the content of its result.json (read back when the job is
     already done and `force` is false)."""
-    cfg = compose_config(job, train_config=train_config, run_root=run_root, tuned_dir=tuned_dir,
+    cfg = compose_config(job, train_config=train_config, run_root=run_root,
                          overrides=overrides, name=name)
     run_dir = Path(cfg.run_dir) / cfg.name
     result_path = run_dir / "result.json"
@@ -335,7 +327,7 @@ def run_job(job: Job, *, train_config: str | Path = DEFAULT_TRAIN_CONFIG, run_ro
     evals = out.pop("evals")
     result = {"model": job.model, "dataset": job.dataset, "seed": job.seed, "status": "done",
               "run_dir": str(run_dir), "seconds": round(time.time() - t0, 1), "commit": _git_commit(),
-              "tuned_config": cfg.baseline.tuned_config, **out,
+              **out,
               "label_key": cfg.data.label_key, "shortcut_features": _view(cfg),
               **{split: {**e["full"], "macro_auprc": e["auprc"]["macro"],
                          **{f"weighted_{k}": v for k, v in e.get("full_weighted", {}).items()}}
@@ -377,7 +369,7 @@ def run_grid(jobs: list[Job], fail_fast: bool = False, overrides: dict[str, Any]
 
 # ---- readiness check ------------------------------------------------------------------------
 def check_model(job: Job, num_classes: int = 6, **compose_kwargs) -> dict:
-    """Build the model from the composed config (so a bad tuned file shows up here) and verify the
+    """Build the model from the composed config (so a bad config shows up here) and verify the
     model contract on a small in-memory batch: finite outputs, forward == step, one optimiser step."""
     cfg = compose_config(job, **compose_kwargs)
     if job.model == XGBOOST:

@@ -1,6 +1,7 @@
-"""RQ4 cross-dataset protocol: train on one dataset's shared-taxonomy labels, test on the other two.
+"""RQ4 cross-dataset protocol: train on one dataset's shared-taxonomy labels, test on the others.
 
-Six ordered pairs, macro-F1 over the shared classes (shared_label >= 0), plus a 10%-target
+Only Edge-IIoTset is built (ADR 0013), so there are no pairs yet; add a dataset to DATASETS once its
+shards exist. Every ordered pair, macro-F1 over the shared classes (shared_label >= 0), plus a 10%-target
 fine-tuning point. Owner: Person A. The pair bookkeeping is here; the runs go through the harness
 with `label_key=shared_label` and `--exclude-shared -1` (excluded families are dropped).
 """
@@ -9,11 +10,11 @@ from __future__ import annotations
 
 from itertools import permutations
 
-DATASETS = ("cic_iot2023", "ton_iot", "edge_iiotset")
+DATASETS = ("edge_iiotset",)
 
 
 def pairs(datasets=DATASETS) -> list[tuple[str, str]]:
-    """All ordered (train, test) pairs with train != test: 6 for three datasets."""
+    """All ordered (train, test) pairs with train != test."""
     return list(permutations(datasets, 2))
 
 

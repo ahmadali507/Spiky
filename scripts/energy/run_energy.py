@@ -2,7 +2,7 @@
 
     python scripts/energy/run_energy.py runs/teacher_synthetic/best.pt data/synthetic [--split test]
 
-TODO(A): per-time-step attribution so that counts stop at L_halt (configs/energy/default.yaml:halting_tau),
+TODO(A): per-time-step attribution so that counts stop at L_halt (the chosen halting tau),
 spike rates per layer from SpikeRecorder joined with the counts, and the memory-access estimate.
 """
 

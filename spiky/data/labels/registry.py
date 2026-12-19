@@ -12,13 +12,4 @@ def build(dataset: str, raw_dir: str | Path, **kwargs) -> tuple[Labeler, list[Ca
         from spiky.data.labels import edge_iiotset as m
 
         return m.build_labeler(), m.captures(raw_dir)
-    if dataset == "cic_iot2023":
-        from spiky.data.labels import cic_iot2023 as m
-
-        return m.build_labeler(), m.captures(raw_dir)
-    if dataset == "ton_iot":
-        from spiky.data.labels import ton_iot as m
-
-        return (m.build_labeler(kwargs["processed_csv"], kwargs.get("window_s", 1.0), kwargs.get("index_dir")),
-                m.captures(raw_dir))
     raise KeyError(f"unknown dataset {dataset!r}")

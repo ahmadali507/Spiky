@@ -33,7 +33,6 @@ from spiky.baselines.experiment import (
     dataset_status,
     ensure_synthetic,
     make_jobs,
-    repo_path,
     run_grid,
 )
 from spiky.baselines.results import write_results
@@ -68,9 +67,7 @@ def _check(jobs, kwargs, deep: bool) -> bool:
         except Exception as e:
             r = {"ok": False, "detail": f"{type(e).__name__}: {e}"}
         ok &= r["ok"]
-        tuned = repo_path(kwargs["tuned_dir"]) / f"{m}.yaml" if kwargs.get("tuned_dir") else None
-        note = "  [tuned config]" if tuned is not None and tuned.exists() else ""
-        print(f"  {'ok  ' if r['ok'] else 'FAIL'} {m:16s} {r['detail']}{note}")
+        print(f"  {'ok  ' if r['ok'] else 'FAIL'} {m:16s} {r['detail']}")
     done = sum((Path(kwargs["run_root"]) / j.name / "result.json").exists() for j in jobs)
     runnable = sum(ready[j.dataset] for j in jobs)
     print(f"\njobs: {len(jobs)} in the sweep, {done} done, {runnable - done} can run now, "
@@ -87,7 +84,6 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--seeds", nargs="+", type=int)
     ap.add_argument("--with-reference", action="store_true", help="also run the reference models of the config")
     ap.add_argument("--run-root")
-    ap.add_argument("--no-tuned", action="store_true", help="ignore configs/baselines/tuned (default configs only)")
     ap.add_argument("--set", nargs="+", default=[], metavar="KEY=VALUE", help="config overrides for every job")
     ap.add_argument("--smoke", action="store_true", help="short run on the synthetic probe set")
     ap.add_argument("--check", action="store_true", help="readiness report, trains nothing")
@@ -115,7 +111,7 @@ def main(argv: list[str]) -> int:
     if "synthetic" in datasets:
         ensure_synthetic(load_config("configs/data/synthetic.yaml").data.dir)
     jobs = make_jobs(models, datasets, seeds)
-    compose = {"train_config": b.train_config, "run_root": run_root, "tuned_dir": None if a.no_tuned else b.tuned_dir}
+    compose = {"train_config": b.train_config, "run_root": run_root}
 
     if a.check:
         return 0 if _check(jobs, compose, a.deep) else 1

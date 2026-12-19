@@ -1,6 +1,6 @@
 # Training defaults for every gradient-trained baseline on the real datasets (plan Phase 2).
 # Not run on its own: scripts/baselines/run_baselines.py composes it with configs/model/<model>.yaml,
-# configs/data/<dataset>.yaml and, when the random search has written one, configs/baselines/tuned/<model>.yaml.
+# and configs/data/<dataset>.yaml.
 # The loop is the shared one (spiky/train/train_teacher.py): per-packet CE + halting BCE, AdamW, one-cycle,
 # best checkpoint by validation macro-F1.
 defaults:

@@ -20,7 +20,7 @@ class CaptureInfo:
 
     path: Path
     dataset: str
-    capture_label: str | None = None             # whole-capture label (CIC, Edge) or None (TON_IoT join)
+    capture_label: str | None = None             # whole-capture label, or None if labelled per flow
     attacker_hosts: frozenset[str] = frozenset()  # IPs or MACs that make a flow an attack flow
     extra: dict = field(default_factory=dict)     # dataset-specific (CSV path, time offsets, ...)
 

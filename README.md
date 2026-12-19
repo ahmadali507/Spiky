@@ -158,11 +158,9 @@ figure against FP32 follows from the energy constants alone.
 
 ## Data
 
-Packet sequences, not flow CSVs, from the raw PCAPs of three IoT testbeds:
-
-* **CIC-IoT2023** (primary): 105 devices, 33 attacks in 7 categories, about 548 GB of captures
-* **TON_IoT**: IoT/IIoT network traffic with nine attack types, labels joined from the official CSV
-* **Edge-IIoTset**: a seven-layer IIoT testbed with 14 attacks in 5 groups
+Packet sequences, not flow CSVs, from the raw PCAPs of **Edge-IIoTset**: a seven-layer IIoT testbed
+with 14 attacks in 5 groups. The plan also named CIC-IoT2023 and TON_IoT; from 13 Dec 2026 only
+Edge-IIoTset is used (ADR 0009), and their code was removed in ADR 0013.
 
 Every packet becomes 19 header features and 64 masked bytes from the start of the IP or ARP
 header. Addresses, ports as numbers, IP IDs, sequence numbers, checksums and timestamps never
@@ -251,10 +249,10 @@ classDiagram
 ```
 spiky/data/        contract, synthetic probe set, PCAP reader, flow builder, features, labels, splits, shards, taxonomy
 spiky/models/      the model contract, embedding, heads, the FP32 Mamba teacher, the spiking encoder / neurons / scan
-spiky/baselines/   model registry, the baseline models, the sweep runner, random search and result tables
+spiky/baselines/   model registry, the baseline models, the sweep runner and result tables
 spiky/train/       losses, halting targets, the shared training loop
 spiky/metrics/     prefix metrics, halting sweeps, per-flow spike recording
-spiky/eval/        evaluation harness, statistics, zero-day and cross-dataset protocols, tables
+spiky/eval/        evaluation harness, statistics, cross-dataset protocol, RQ2 early detection
 spiky/energy/      Horowitz constants, both accounting conventions, the MAC/SOP counter
 spiky/deploy/      ONNX export of step(), integer-only audit, edge benchmark
 scripts/<area>/    command-line entry points; configs/<area>/ their YAML

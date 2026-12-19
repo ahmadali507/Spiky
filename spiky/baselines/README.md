@@ -1,7 +1,7 @@
 # Baselines (plan Phase 2, Person A)
 
 The four comparison models of the plan, the runner that trains and evaluates them on every dataset
-and seed, the hyper-parameter search, and the result tables. Everything here is finished and tested
+and seed, and the result tables. Everything here is finished and tested
 on the synthetic probe set. The only thing missing is the processed data: once
 `data/processed/<dataset>/` exists, the commands below produce the baseline results with no code changes.
 
@@ -20,21 +20,18 @@ the two heads are shared code, so the "core" number is the one to compare.
 ```bash
 python scripts/baselines/run_baselines.py --check     # 1. data built? models build? trains nothing
 python scripts/baselines/run_baselines.py --smoke     # 2. the whole chain on synthetic data, a few minutes on CPU
-python scripts/baselines/search_baselines.py          # 3. 20-trial random search per model on CIC-IoT2023 val
-python scripts/baselines/run_baselines.py             # 4. 4 models x 3 datasets x 5 seeds, then the tables
-python scripts/baselines/make_tables.py --out docs/reports/baseline_results.md   # 5. tables for the report
+python scripts/baselines/run_baselines.py             # 3. 4 models x 5 seeds on Edge-IIoTset, then the tables
+python scripts/baselines/make_tables.py --out docs/reports/baseline_results.md   # 4. tables for the report
 ```
 
-Things worth knowing before step 4:
+Things worth knowing before step 3:
 
 - **It is resumable.** A job that has a `result.json` is skipped, so the command can be stopped and
   started again. `--force` reruns.
 - **It tolerates missing data.** A dataset whose shards are not there yet is skipped with a message,
-  not an error. The same command works while the data pipeline is still delivering: run it after
-  Edge-IIoTset lands, again after TON_IoT, again after CIC-IoT2023.
-- **Run the search before the sweep.** Step 3 needs CIC-IoT2023. Results trained before the search
-  use default hyper-parameters; each `result.json` records which tuned file it used (`tuned_config`),
-  and those runs need `--force` after the search to pick up the tuned values.
+  not an error.
+- **Default hyper-parameters.** Every model trains with `configs/model/<model>.yaml`; the plan's random
+  search was never run and was removed (ADR 0013).
 - **One failing job does not stop the rest.** Its traceback goes to `error.txt` in the run directory
   and the exit code is non-zero. `--fail-fast` stops at the first failure.
 - **GPU is used when there is one** (`device: cuda` in `configs/default.yaml`, with a fall-back to CPU).
@@ -47,7 +44,6 @@ python scripts/baselines/run_baselines.py --datasets edge_iiotset --seeds 0   # 
 python scripts/baselines/run_baselines.py --models snn --set model.hidden=160 # override any config key
 python scripts/baselines/run_baselines.py --with-reference                # also mamba_teacher and mamba_fixed_k
 python scripts/baselines/run_baselines.py --check --deep                  # full data-contract validation
-python scripts/baselines/search_baselines.py --dataset edge_iiotset --trials 5 --epochs 3 --no-write   # search rehearsal
 python scripts/baselines/make_tables.py --reference mamba_teacher --tau 0.95  # paired t-test against the teacher
 ```
 
@@ -60,7 +56,7 @@ A job is one (model, dataset, seed). The grid is in `configs/baselines/default.y
 
 1. **Compose the config** (`experiment.compose_config`). Later entries win:
    `configs/train/baseline.yaml` → `configs/model/<model>.yaml` → `configs/data/<dataset>.yaml` →
-   `configs/baselines/tuned/<model>.yaml` (if the search wrote one) → `--set` overrides.
+   `--set` overrides.
 2. **Train.** The three neural models go through the shared loop, `spiky/train/train_teacher.py`,
    unchanged: per-packet cross-entropy plus the halting loss, AdamW, one-cycle schedule, best
    checkpoint by validation macro-F1. `xgboost_prefix` has its own fit (below).
@@ -148,21 +144,10 @@ at 400 and chosen by early stopping on validation macro-F1. Sample weights follo
 
 - **Same inputs and heads.** The neural models share `PacketEmbedding`, `ClassifierHead` and
   `HaltingHead` with the teacher; the SNN shares the student's encoder.
-- **Same size.** About 130K parameters in the sequence core. The search ranges stay near that size.
+- **Same size.** About 130K parameters in the sequence core.
 - **Same training recipe**, `configs/train/baseline.yaml`: 20 epochs, batch 256, AdamW, one-cycle,
   the same loss weights.
-- **Same search budget.** 20 random-search trials per model on the CIC-IoT2023 validation split
-  (plan Phase 2). Trial 0 is always the default config, so the tuned config is never worse than the
-  default on validation. Selection uses validation macro-F1 only.
 - **Same splits, seeds and evaluation call.** Seeds 0–4; the tables report mean ± std over seeds.
-
-## Hyper-parameter search
-
-`configs/baselines/search.yaml` holds the budget and one search space per model. Each trial is a
-short training run (8 epochs for the neural models) in `runs/baselines_search/<dataset>/<model>/trialNN/`.
-The winner is written to `configs/baselines/tuned/<model>.yaml` with its provenance in the header, and
-every later run of that model merges it automatically. Commit those files: the five-seed results
-depend on them. Trials are deterministic given the search seed and are skipped when already finished.
 
 ## Result tables
 
@@ -198,28 +183,27 @@ pytest tests/test_baselines.py tests/test_model_registry.py
 ```
 
 `tests/test_model_registry.py` checks the model contract for every registered model: shapes,
-`forward` equal to `step` within 1e-4, gradients. `tests/test_baselines.py` (41 tests) adds
+`forward` equal to `step` within 1e-4, gradients. `tests/test_baselines.py` adds
 parameter budgets, causality, padding and batch invariance, fixed-size state against the growing KV
 cache, spike recording, the prefix features against a reference loop and for leaks, XGBoost fit,
 save and load, config composition, one job end to end with resume and `--force`, grid behaviour on
-missing data and on failures, and the search end to end. The XGBoost tests are skipped when
+missing data and on failures. The XGBoost tests are skipped when
 `xgboost` is not installed.
 
 ## Known limits and open items
 
-- **Shared-taxonomy runs (RQ4) are not in the runner.** It trains on each dataset's own labels and
-  refuses `data.label_key` other than `label`. Leave-one-family-out and the 10% fine-tune are still
-  open in the evaluation step (`docs/guides/04_evaluation_harness.md`).
+- **Cross-dataset runs (RQ4) need a second dataset.** `--label-key shared_label` trains on the shared
+  taxonomy and tests on every other built dataset in `CROSS_DATASETS`; only Edge-IIoTset is built.
+  Leave-one-family-out (zero-day) is not implemented (ADR 0013).
 - **Energy.** The operation counter does not see LSTM gates or attention products.
   `CnnLstm.manual_ops_per_packet()` and `CausalTransformer.attention_macs()` / `state_floats()` give
   those counts for the energy table (week 7).
 - **ONNX export of the Transformer** needs dynamic axes for the growing KV cache (Phase 6).
-- **XGBoost on CIC-IoT2023 may be slow on CPU**: seven boosters per fit, and the feature matrix is
-  352 float32 columns per flow, built in memory for each prefix length. Use a GPU build if it is
-  too slow; time one seed on Edge-IIoTset first.
+- **XGBoost may be slow on CPU**: seven boosters per fit, and the feature matrix is 352 float32
+  columns per flow, built in memory for each prefix length. Use a GPU build if it is too slow.
 - **`xgboost` is not in the `dev` extra**, so CI skips its tests. Install it locally (`pip install xgboost`).
 - **Test metrics appear in the training log.** The shared loop prints test metrics at the end of
-  every run, search trials included. Selection never uses them, but do not read them while tuning.
+  every run. Selection never uses them, but do not read them while tuning.
 - **Macro-F1 counts every class in the label map.** A class with no flows in a split scores 0 for
   every model alike. Worth checking against the dataset reports once the splits are final.
 
@@ -227,8 +211,8 @@ missing data and on failures, and the search end to end. The XGBoost tests are s
 
 Write the class, register it with `@register` in its module, list the module in
 `registry._ensure_loaded`, and add `configs/model/<name>.yaml`. Then
-`pytest tests/test_model_registry.py -k <name>` checks the contract, and the runner, the search (add a
-space to `search.yaml`) and the tables accept the name as it is.
+`pytest tests/test_model_registry.py -k <name>` checks the contract, and the runner and the tables
+accept the name as it is.
 
 ## Files
 
@@ -237,9 +221,8 @@ space to `search.yaml`) and the tables accept the name as it is.
 | `spiky/baselines/{cnn_lstm,transformer,snn,xgboost_prefix}.py` | the four models |
 | `spiky/baselines/registry.py` | name → builder |
 | `spiky/baselines/experiment.py` | jobs, config composition, readiness check, one job, the grid |
-| `spiky/baselines/search.py` | random search and tuned-config writer |
 | `spiky/baselines/results.py` | aggregation over seeds and the Markdown/JSON tables |
-| `scripts/baselines/{run_baselines,search_baselines,make_tables}.py` | the three commands |
-| `configs/baselines/{default,search}.yaml`, `configs/baselines/tuned/` | grid, search spaces, search winners |
+| `scripts/baselines/{run_baselines,make_tables}.py` | the two commands |
+| `configs/baselines/{default,stage2,stage2_tune}.yaml` | the grids (baselines, Stage 2, Stage 2 tuning) |
 | `configs/train/baseline.yaml`, `configs/model/*.yaml` | training recipe and model defaults |
 | `tests/test_baselines.py` | tests for all of the above |

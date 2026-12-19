@@ -9,9 +9,8 @@ baselines:
   seeds: [0, 1, 2, 3, 4]                                       # plan Section 5: 5-seed mean +- std
   run_root: runs/baselines
   train_config: configs/train/baseline.yaml
-  tuned_dir: configs/baselines/tuned
   eval:
-    splits: [val, test]          # val is kept for the zero-day threshold and model selection audits
+    splits: [val, test]          # val is kept for model selection audits
     batch_size: 512
     use_step: false              # true: evaluate through step() instead of forward() (slower, same numbers)
   smoke:                         # --smoke: minutes on a laptop CPU, exercises every code path

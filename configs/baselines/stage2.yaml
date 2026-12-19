@@ -8,7 +8,6 @@ baselines:
   seeds: [0]
   run_root: runs/stage2
   train_config: configs/train/stage2.yaml
-  tuned_dir: configs/baselines/tuned
   eval:
     splits: [val, test]
     batch_size: 512

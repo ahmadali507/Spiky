@@ -1,7 +1,7 @@
 """Leakage-free splits, de-duplication and per-class caps (plan Section 2.4).
 
 * `unique_time_blocked_split` (the build's default, ADR 0007): inside every (recording, class) group (a
-  recording is a capture, or a TON_IoT folder of consecutive pcap chunks), the distinct sequences in order
+  recording is a capture, or a folder of consecutive pcap chunks), the distinct sequences in order
   of first appearance; the first 70% -> train, next 15% -> val, last 15% -> test, and every occurrence of a
   sequence follows it. Time-blocked, leakage-free, and each class's variety is shared out across the
   splits instead of being decided by how often a flood repeats.

@@ -1,7 +1,7 @@
 """Evaluate one checkpoint on one processed dataset and write runs/<name>/eval_<split>.json.
 
     python scripts/eval/run_harness.py runs/teacher_synthetic/best.pt data/synthetic [--split test] [--step]
-    python scripts/eval/run_harness.py runs/x/best.pt data/processed/ton_iot --label-key shared_label \
+    python scripts/eval/run_harness.py runs/x/best.pt data/processed/<other> --label-key shared_label \
         --renormalize-from data/processed/edge_iiotset        # cross-dataset: target re-scaled to the source
 
 The input view (TTL/window keep | drop | relative) is the one the checkpoint was trained with.

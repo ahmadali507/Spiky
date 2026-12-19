@@ -133,11 +133,6 @@ def fingerprint(spec: BuildSpec, cap: CaptureInfo) -> str:
     for p in (Path(pr.__file__), Path(fb.__file__), Path(ff.__file__), Path(sp.__file__), Path(dc.__file__), lab_mod):
         h.update(p.read_bytes() if p.exists() else b"")
     st = cap.path.stat()
-    if spec.labeler.get("processed_csv"):  # labels change when the CSVs appear or change on disk
-        from spiky.data.labels.ton_iot import csv_files
-
-        h.update(json.dumps([(p.name, p.stat().st_size, int(p.stat().st_mtime))
-                             for p in csv_files(spec.labeler["processed_csv"])]).encode())
     h.update(json.dumps([BUILD_VERSION, spec.seed, spec.name, spec.labeler, spec.idle_s, spec.close_at_l_max,
                          spec.reservoir_per_class, spec.audit_sample, str(cap.path.name), st.st_size,
                          int(st.st_mtime), cap.capture_label, sorted(cap.extra.items())],
@@ -476,7 +471,7 @@ def assemble(spec: BuildSpec, summaries: list[dict], log=print) -> dict:
         raise SystemExit("no flows were labelled; check the labeler and the raw directory")
 
     # 1. split, then de-dup: a sequence lives once, in the earliest split it occurs in. The time-blocked cut
-    #    runs per recording (consecutive chunk files of one recording form one group: TON_IoT's numbered pcaps),
+    #    runs per recording (consecutive chunk files of one recording form one group),
     #    so the end of chunk k (test) never sits next to the start of chunk k+1 (train).
     rec_names = [s.get("extra", {}).get("recording") or s["capture"] for s in summaries]
     rec_index = {r: i for i, r in enumerate(dict.fromkeys(rec_names))}

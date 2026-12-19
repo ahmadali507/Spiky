@@ -18,7 +18,6 @@ from dataclasses import fields
 import numpy as np
 import pytest
 import torch
-import yaml
 
 from spiky.baselines.experiment import (
     XGBOOST,
@@ -35,7 +34,6 @@ from spiky.baselines.experiment import (
 )
 from spiky.baselines.registry import build_model
 from spiky.baselines.results import collect, render, summary_json, write_results
-from spiky.baselines.search import load_search_config, run_search, sample, search_space, trial_params, write_tuned
 from spiky.baselines.xgboost_prefix import N_FEATURES, fast_macro_f1, feature_names, prefix_statistics
 from spiky.data.contract import L_MAX, Batch
 from spiky.data.dataset import load_meta
@@ -296,23 +294,21 @@ def tiny_dataset(tmp_path_factory):
 
 def test_compose_config_precedence_and_names(tmp_path):
     job = Job("cnn_lstm", "edge_iiotset", 3)
-    cfg = compose_config(job, run_root=tmp_path, tuned_dir=None)
+    cfg = compose_config(job, run_root=tmp_path)
     assert cfg.seed == 3 and cfg.name == "edge_iiotset/cnn_lstm/seed3" and cfg.model.name == "cnn_lstm"
     assert cfg.data.dir == "data/processed/edge_iiotset" and cfg.data.label_key == "label"
-    assert cfg.train.epochs == 20 and cfg.model.lstm_hidden == 128 and cfg.baseline.tuned_config is None
-    write_tuned(tmp_path / "cnn_lstm.yaml", "cnn_lstm", {"model.lstm_hidden": 96, "train.lr": 0.001}, {"note": "test"})
-    tuned = compose_config(job, run_root=tmp_path, tuned_dir=tmp_path, overrides={"train.lr": 0.5})
-    assert tuned.model.lstm_hidden == 96 and tuned.train.lr == 0.5 and tuned.model.conv_layers == 2
-    assert tuned.baseline.tuned_config.endswith("cnn_lstm.yaml")
-    assert compose_config(Job(XGBOOST, "ton_iot", 0), tuned_dir=None).model.n_estimators == 400
-    fixed = compose_config(Job("mamba_fixed_k", "cic_iot2023", 0), tuned_dir=None)
+    assert cfg.train.epochs == 20 and cfg.model.lstm_hidden == 128
+    over = compose_config(job, run_root=tmp_path, overrides={"train.lr": 0.5})
+    assert over.train.lr == 0.5 and over.model.conv_layers == 2
+    assert compose_config(Job(XGBOOST, "edge_iiotset", 0)).model.n_estimators == 400
+    fixed = compose_config(Job("mamba_fixed_k", "edge_iiotset", 0))
     assert fixed.model.name == "mamba_fixed_k" and fixed.model.fixed_first_k == 5
     assert nest({"a.b.c": 1, "a.d": 2}) == {"a": {"b": {"c": 1}, "d": 2}}
 
 
 def test_job_grid_and_unknown_names():
-    jobs = make_jobs(["snn", XGBOOST], ["edge_iiotset", "ton_iot"], [0, 1])
-    assert len(jobs) == 8 and jobs[0] == Job("snn", "edge_iiotset", 0) and jobs[-1].dataset == "ton_iot"
+    jobs = make_jobs(["snn", XGBOOST], ["edge_iiotset", "synthetic"], [0, 1])
+    assert len(jobs) == 8 and jobs[0] == Job("snn", "edge_iiotset", 0) and jobs[-1].dataset == "synthetic"
     assert set(NEURAL) | {XGBOOST, "mamba_teacher"} <= set(known_models())
     with pytest.raises(KeyError, match="unknown model"):
         make_jobs(["resnet"], ["edge_iiotset"], [0])
@@ -331,13 +327,13 @@ def test_dataset_status(tiny_dataset, tmp_path):
 def test_check_model(name):
     if name == XGBOOST:
         pytest.importorskip("xgboost")
-    r = check_model(Job(name, "edge_iiotset", 0), tuned_dir=None)
+    r = check_model(Job(name, "edge_iiotset", 0))
     assert r["ok"], r
 
 
 def test_run_job_end_to_end_resume_and_tables(tiny_dataset, tmp_path):
     over = {"data.dir": str(tiny_dataset), "train.epochs": 1, "train.batch_size": 64, "device": "cpu"}
-    kw = dict(run_root=tmp_path / "runs", tuned_dir=None, overrides=over)
+    kw = dict(run_root=tmp_path / "runs", overrides=over)
     r = run_job(Job("cnn_lstm", "synthetic", 0), **kw)
     run_dir = tmp_path / "runs" / "synthetic" / "cnn_lstm" / "seed0"
     assert r["status"] == "done" and r["n_params"] > 0 and 0 <= r["test"]["macro_f1"] <= 1
@@ -366,7 +362,7 @@ def test_run_job_end_to_end_resume_and_tables(tiny_dataset, tmp_path):
 def test_xgboost_job_end_to_end(tiny_dataset, tmp_path):
     pytest.importorskip("xgboost")
     over = {"data.dir": str(tiny_dataset), "model.n_estimators": 15, "device": "cpu"}
-    r = run_job(Job(XGBOOST, "synthetic", 0), run_root=tmp_path, tuned_dir=None, overrides=over)
+    r = run_job(Job(XGBOOST, "synthetic", 0), run_root=tmp_path, overrides=over)
     run_dir = tmp_path / "synthetic" / XGBOOST / "seed0"
     assert r["status"] == "done" and r["n_trees"] > 0 and r["test"]["macro_f1"] > 0.5
     assert (run_dir / "xgb_full.ubj").exists() and (run_dir / "xgboost_meta.json").exists()
@@ -377,11 +373,11 @@ def test_xgboost_job_end_to_end(tiny_dataset, tmp_path):
 def test_run_grid_skips_missing_data_and_records_failures(tiny_dataset, tmp_path):
     missing = {"data.dir": str(tmp_path / "not_built")}
     with pytest.raises(DatasetNotReady):
-        run_job(Job("cnn_lstm", "synthetic", 0), run_root=tmp_path, tuned_dir=None, overrides=missing)
-    res = run_grid([Job("cnn_lstm", "synthetic", 0)], run_root=tmp_path, tuned_dir=None, overrides=missing)
+        run_job(Job("cnn_lstm", "synthetic", 0), run_root=tmp_path, overrides=missing)
+    res = run_grid([Job("cnn_lstm", "synthetic", 0)], run_root=tmp_path, overrides=missing)
     assert res[0]["status"] == "skipped" and "not built yet" in res[0]["reason"]
     bad = {"data.dir": str(tiny_dataset), "model.no_such_option": 1, "device": "cpu"}
-    res = run_grid([Job("cnn_lstm", "synthetic", 0)], run_root=tmp_path, tuned_dir=None, overrides=bad)
+    res = run_grid([Job("cnn_lstm", "synthetic", 0)], run_root=tmp_path, overrides=bad)
     assert res[0]["status"] == "failed" and "no_such_option" in res[0]["reason"]
     assert (tmp_path / "synthetic" / "cnn_lstm" / "seed0" / "error.txt").exists()
     assert not (tmp_path / "synthetic" / "cnn_lstm" / "seed0" / "result.json").exists()
@@ -400,7 +396,7 @@ def test_shared_label_job_trains_and_scores_the_shared_classes(tiny_dataset, tmp
                         lambda ds: tmp_path / "cross_target.yaml" if ds == "cross_target" else real(ds))
     over = {"data.dir": str(tiny_dataset), "data.label_key": "shared_label", "device": "cpu", "train.epochs": 1,
             "train.batch_size": 64, "baseline.cross_datasets": ["cross_target", "not_a_dataset"]}
-    r = run_job(Job("cnn_lstm", "synthetic", 0), run_root=tmp_path, tuned_dir=None, overrides=over,
+    r = run_job(Job("cnn_lstm", "synthetic", 0), run_root=tmp_path, overrides=over,
                 eval_splits=("test",))
     assert r["status"] == "done" and r["label_key"] == "shared_label" and r["shortcut_features"] == "relative"
     assert 0.0 <= r["test"]["macro_f1"] <= 1.0 and "weighted_macro_f1" in r["test"]
@@ -410,48 +406,3 @@ def test_shared_label_job_trains_and_scores_the_shared_classes(tiny_dataset, tmp
     assert set(ev["per_class_f1"]) == set(load_meta(tiny_dataset / "meta.json")["shared_classes"])
 
 
-# ---- random search --------------------------------------------------------------------------------
-def test_search_spaces_sample_reproducibly_and_build():
-    cfg = load_search_config()
-    assert cfg["trials"] == 20 and cfg["dataset"] == "cic_iot2023"            # plan Phase 2
-    for name in (*NEURAL, XGBOOST):
-        space = search_space(cfg, name)
-        assert ("train.lr" in space) == (name != XGBOOST)
-        assert trial_params(name, 0, space) == {}                              # trial 0 is the default config
-        draws = [trial_params(name, t, space) for t in range(1, 21)]
-        assert draws == [trial_params(name, t, space) for t in range(1, 21)]   # same trial, same draw
-        assert len({json.dumps(d, sort_keys=True) for d in draws}) > 10
-        assert all(set(d) == set(space) for d in draws)
-        if name == XGBOOST:
-            continue
-        for d in draws:                                                        # every draw is a valid, similar-sized model
-            model = build_model(name, 6, **{k.split(".", 1)[1]: v for k, v in d.items() if k.startswith("model.")})
-            assert 50_000 <= _core_parameters(model) <= 260_000, (name, d, _core_parameters(model))
-    with pytest.raises(KeyError, match="no search space"):
-        search_space(cfg, "resnet")
-    rng = np.random.default_rng(0)
-    s = sample({"a": {"uniform": [1, 2]}, "b": {"log_uniform": [1e-4, 1e-2]}, "c": {"int": [3, 5]}}, rng)
-    assert 1 <= s["a"] <= 2 and 1e-4 <= s["b"] <= 1e-2 and s["c"] in (3, 4, 5)
-
-
-def test_search_end_to_end_writes_the_tuned_config(tiny_dataset, tmp_path, monkeypatch):
-    cfg = load_search_config()
-    cfg["spaces"]["cnn_lstm"] = {"model.lstm_hidden": {"choice": [24, 32]}, "model.conv_channels": {"choice": [16]}}
-    cfg["common"] = {"train.lr": {"log_uniform": [1e-3, 3e-3]}}
-    import spiky.baselines.search as search
-
-    real = search.run_job
-    monkeypatch.setattr(search, "run_job", lambda job, overrides, **kw: real(
-        job, overrides={**overrides, "data.dir": str(tiny_dataset), "train.batch_size": 64, "device": "cpu"}, **kw))
-    out = run_search("cnn_lstm", cfg, dataset="synthetic", trials=2, epochs=1, run_root=tmp_path / "search",
-                     tuned_dir=tmp_path / "tuned")
-    assert out["trials"] == 2 and out["best_trial"] in (0, 1) and len(out["rows"]) == 2
-    assert out["best_val_macro_f1"] == max(r["val_macro_f1"] for r in out["rows"])
-    assert (tmp_path / "search" / "synthetic" / "cnn_lstm" / "search.json").exists()
-    assert not (tmp_path / "search" / "synthetic" / "cnn_lstm" / "trial00" / "eval_test.json").exists()  # val only
-    tuned = yaml.safe_load((tmp_path / "tuned" / "cnn_lstm.yaml").read_text())
-    assert tuned == nest(out["best_params"])
-    final = compose_config(Job("cnn_lstm", "synthetic", 0), tuned_dir=tmp_path / "tuned")
-    for key, value in out["best_params"].items():
-        section, option = key.split(".", 1)
-        assert final[section][option] == value

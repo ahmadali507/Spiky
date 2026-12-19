@@ -1,7 +1,7 @@
 """Data-quality probe for built shards: how learnable is each dataset, how much rests on the testbed-OS
 shortcut features, and how far apart are the datasets (a model-free-ish check before any GPU training).
 
-    python scripts/data/probe_shards.py --datasets edge_iiotset ton_iot   # -> docs/reports/shard_probe.md
+    python scripts/data/probe_shards.py --datasets edge_iiotset   # -> docs/reports/shard_probe.md
     python scripts/data/probe_shards.py --per-class 4000
 
 A gradient-boosted tree model (scikit-learn HistGradientBoosting) on per-flow summaries of the header
@@ -88,7 +88,7 @@ def fit_eval(Xtr, ytr, Xte, yte, wte, labels, seed):
     from sklearn.ensemble import HistGradientBoostingClassifier
     from sklearn.metrics import f1_score
 
-    # learning_rate 0.1 diverged on TON_IoT's TTL/window-only input (train macro-F1 0.26); 0.05 does not
+    # learning_rate 0.1 diverged on a TTL/window-only input (train macro-F1 0.26); 0.05 does not
     clf = HistGradientBoostingClassifier(max_iter=400, learning_rate=0.05, class_weight="balanced",
                                          random_state=seed, early_stopping=False)
     clf.fit(Xtr, ytr)

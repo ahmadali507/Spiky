@@ -34,7 +34,7 @@ from spiky.train.train_teacher import build_model, compile_steps, data_view, num
 def run(model_name: str, dataset: str, bs: int, steps: int, mode: str) -> dict:
     """One process: build, (compile), warm up, time `steps` training steps."""
     cfg = compose_config(Job(model_name, dataset, 0), train_config="configs/train/baseline.yaml",
-                         run_root="runs/_bench", tuned_dir=None)
+                         run_root="runs/_bench")
     dev = torch.device("cuda")
     ds = NPZFlowDataset(Path(cfg.data.dir) / "train.npz", cfg.data.label_key, data_view(cfg))
     nc = num_classes_of(Path(cfg.data.dir), cfg.data.label_key, ds.num_classes)

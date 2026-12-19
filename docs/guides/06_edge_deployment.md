@@ -15,6 +15,6 @@ taskset -c 2 python scripts/deploy/bench_pi.py runs/<name>/step.onnx --threads 1
 **Open items (`TODO(A)`):** INT8 quantization of the exported graph (`onnxruntime.quantization`,
 static, calibrated on the validation split) before the audit and the benchmark; model file size and
 state-per-flow bytes in the report (plan 6.2 expects ≈130 KB and ≈18 KB); the batch-of-flows
-throughput table for batch sizes in `configs/deploy/pi.yaml`.
+throughput table for batch sizes 1 and 32.
 
 **Targets:** < 1 ms per packet, > 1,000 packets/s on one core. A failed target is a reported result.

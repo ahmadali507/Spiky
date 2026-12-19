@@ -9,7 +9,7 @@ from spiky.data.contract import BYTES_PER_PACKET, HEADER_INDEX, L_MAX, N_HEADER
 from spiky.data.flows import FlowBuilder, flow_arrays, flow_key, masked_bytes
 from spiky.data.flows.builder import build_flows
 from spiky.data.flows.features import DP_DNS, DP_IOT, DP_WEB, dport_class
-from spiky.data.labels import AttackerHostLabeler, CaptureInfo, LabelRecord, top_talkers
+from spiky.data.labels import LabelRecord
 from spiky.data.labels.audit import audit_report
 from spiky.data.normalize import apply_normalizer, fit_normalizer
 from spiky.data.shards import build_meta, validate_dataset, validate_shard, write_meta, write_split
@@ -118,17 +118,12 @@ def test_synthetic_and_pcap_paths_share_byte_layout():
     assert b[0] == 0x45 and not b[4:6].any() and not b[10:20].any() and not b[20:32].any()
 
 
-def test_attacker_host_labeler_and_audit(pcap):
+def test_label_audit_report(pcap):
     path, info = pcap
     flows = build_flows(iter_packets(path), capture="attack_x.pcap")
-    lab = AttackerHostLabeler(["benign", "x"])
-    cap = CaptureInfo(path=path, dataset="d", capture_label="x", attacker_hosts=frozenset({info["server"]}))
-    labels = [lab.label(f, cap) for f in flows]
+    labels = [("x", "attacker endpoint") if info["server"] in f.endpoints else (None, "no attacker endpoint")
+              for f in flows]
     assert sum(1 for name, _ in labels if name == "x") == 2  # the two TCP flows touch the server
-    assert all(name is None for name, _ in labels if name != "x")
-    benign_cap = CaptureInfo(path=path, dataset="d", capture_label="benign")
-    assert lab.label(flows[0], benign_cap) == ("benign", "benign capture")
-    assert top_talkers(flows, n=1)[0][0] == info["client"]
     records = [LabelRecord(f.capture, name, reason, f.endpoints, f.length, f.flow_len, f.start_ts)
                for f, (name, reason) in zip(flows, labels, strict=True)]
     report = audit_report(records, "d", official_counts={"x": 2})
@@ -177,12 +172,14 @@ def test_shards_roundtrip_and_validation(tmp_path):
 
 
 def test_taxonomy_map():
-    assert shared_index("cic_iot2023", "DDoS-ICMP_Flood") == 1
-    assert shared_index("cic_iot2023", "Mirai-greeth_flood") == EXCLUDED
-    assert shared_index("ton_iot", "password") == 4 and shared_index("edge_iiotset", "Normal") == 0
-    assert fine_to_shared_map("ton_iot", ["normal", "backdoor"]) == {"normal": "benign", "backdoor": "excluded"}
+    assert shared_index("edge_iiotset", "DDoS_ICMP") == 1 and shared_index("edge_iiotset", "DDoS_new") == 1
+    assert shared_index("edge_iiotset", "Password") == 4 and shared_index("edge_iiotset", "Normal") == 0
+    assert shared_index("edge_iiotset", "Backdoor") == EXCLUDED
+    assert fine_to_shared_map("edge_iiotset", ["Normal", "Ransomware"]) == {"Normal": "benign", "Ransomware": "excluded"}
     with pytest.raises(KeyError):
-        shared_index("cic_iot2023", "NotAClass")
+        shared_index("edge_iiotset", "NotAClass")
+    with pytest.raises(KeyError):
+        shared_index("ton_iot", "normal")
 
 
 def _rec(l3: bytes, proto: str, sport: int = 0, dport: int = 0, ihl: int = 20):

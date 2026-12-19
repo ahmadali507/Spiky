@@ -18,8 +18,7 @@ short version: what exists and the commands.
 ```bash
 python scripts/baselines/run_baselines.py --check     # data built? models build? trains nothing
 python scripts/baselines/run_baselines.py --smoke     # the whole chain on the synthetic probe set
-python scripts/baselines/search_baselines.py          # 20-trial random search on the CIC-IoT2023 validation split
-python scripts/baselines/run_baselines.py             # 4 models x 3 datasets x 5 seeds, then the tables
+python scripts/baselines/run_baselines.py             # 4 models x 5 seeds on Edge-IIoTset, then the tables
 python scripts/baselines/make_tables.py --out docs/reports/baseline_results.md
 ```
 
@@ -29,14 +28,13 @@ The three neural baselines train with the shared loop (`spiky/train/train_teache
 `xgboost_prefix` has its own fit. All four are evaluated by the same harness call.
 
 **Keep it comparable:** same `PacketEmbedding` and heads (the SNN: the student's spike encoder),
-about 130K parameters, the same 20-trial random-search budget on the CIC-IoT2023 validation split
-(plan Phase 2), the same splits and seeds. Search spaces are in `configs/baselines/search.yaml`;
-the winner of each search is written to `configs/baselines/tuned/<model>.yaml` and merged into every
-later run of that model.
+about 130K parameters, the same training recipe (`configs/train/baseline.yaml`), the same splits and
+seeds. The random search of plan Phase 2 was never run and was removed (ADR 0013): every model trains
+with its default config.
 
 **Adding a model:** write the class, register it with `@register` in its module, list the module in
 `registry._ensure_loaded`, add `configs/model/<name>.yaml`. `pytest tests/test_model_registry.py -k <name>`
-then checks shapes, `forward` == `step` to 1e-4 and gradients; the runner, the search (add a space)
+then checks shapes, `forward` == `step` to 1e-4 and gradients; the runner
 and the tables take the name as it is.
 
 **Checked by:** `tests/test_model_registry.py` (model contract) and `tests/test_baselines.py`

@@ -53,7 +53,7 @@ def main(argv: list[str]) -> dict:
             write_dataset(data, n_flows=400, seed=0)
         base = {"data.dir": str(data), "train.epochs": 2, "train.batch_size": 64, **over}
         for m in ("mamba_teacher", a.model):
-            r = run_job(Job(m, "synthetic", a.seed), run_root=root / "runs" / "baselines", tuned_dir=None,
+            r = run_job(Job(m, "synthetic", a.seed), run_root=root / "runs" / "baselines",
                         overrides=base, eval_splits=("val",))
             print(f"[smoke] {m} (Stage 1 / teacher): {r['status']}, "
                   f"val macro-F1 {r.get('val_macro_f1', float('nan')):.3f}")
@@ -61,7 +61,7 @@ def main(argv: list[str]) -> dict:
         job, run_root = Job(a.model, "synthetic", a.seed), root / "runs" / "stage2"
     else:
         job, run_root = Job(a.model, a.dataset, a.seed), Path(a.run_root)
-    r = run_job(job, train_config=STAGE2_CONFIG, run_root=run_root, tuned_dir=None, overrides=over,
+    r = run_job(job, train_config=STAGE2_CONFIG, run_root=run_root, overrides=over,
                 eval_splits=("val", "test"), force=a.smoke)
     print(f"[stage2] {job.name}: {r['status']}; val macro-F1 {r.get('val_macro_f1', float('nan')):.3f}, "
           f"test macro-F1 {r.get('test', {}).get('macro_f1', float('nan')):.3f} -> {run_root}")

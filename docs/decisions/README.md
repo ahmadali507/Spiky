@@ -17,3 +17,4 @@ numbered. Add one whenever a design question is settled in a sync.
 | [0010](0010-pooled-batchnorm-phased-block.md) | Spiking block BNs pool statistics over real packets (train = eval); whole-sequence forward in phases; Version 7 Stage 1 retrained |
 | [0011](0011-softplus-dt.md) | dt = clamp(softplus(raw)) as in the teacher: the identity-slope clamp made the dt gradient grow like 1/dt and destabilised the selective student |
 | [0012](0012-rq2-early-detection-metrics.md) | RQ2 early detection: attack alarm = halt with an attack class; monitor policy headline, decide-once for comparison; benign false alarms per flow and per packet; headline table on flows of 5+ packets; tau chosen on validation only (FAR budget); stratified bootstrap CIs |
+| [0013](0013-remove-unused-datasets-and-search.md) | Remove what Edge-IIoTset runs do not use: TON_IoT / CIC-IoT2023 code and configs, the baseline random search, zero-day and unused configs; the cross-dataset path stays |

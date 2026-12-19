@@ -1,7 +1,7 @@
 """PCAPs -> labelled, split, normalized data-contract shards + label audit (plan Phase 1).
 
     python scripts/data/build_dataset.py configs/data/edge_iiotset.yaml                  # extract + assemble
-    python scripts/data/build_dataset.py configs/data/ton_iot.yaml --stage extract       # only extract
+    python scripts/data/build_dataset.py configs/data/edge_iiotset.yaml --stage extract       # only extract
     python scripts/data/build_dataset.py configs/data/edge_iiotset.yaml data.workers=8 data.max_captures=3
 
 Stage 1 (extract) runs one process per capture in parallel and caches each capture's result under

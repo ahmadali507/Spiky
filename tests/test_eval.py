@@ -1,4 +1,4 @@
-"""Evaluation harness, halting metrics, statistics and the zero-day scoring rules."""
+"""Evaluation harness, halting metrics and statistics."""
 
 from __future__ import annotations
 
@@ -7,9 +7,7 @@ import torch
 
 from spiky.data.contract import L_MAX
 from spiky.eval.harness import Outputs, evaluate
-from spiky.eval.report import aggregate_seeds, markdown_table
 from spiky.eval.stats import bootstrap_ci, paired_t_test, passes
-from spiky.eval.zero_day import family_mask, threshold_at_fpr, zero_day_metrics, zero_day_score
 from spiky.metrics.halting import alert_index, fixed_k_curve, halting_sweep
 
 
@@ -49,22 +47,3 @@ def test_stats():
     assert lo < 0.5 < hi
 
 
-def test_zero_day_rules():
-    rng = np.random.default_rng(0)
-    probs_benign = np.c_[rng.uniform(0.7, 1.0, 200), rng.uniform(0, 0.3, 200)]
-    probs_attack = np.c_[rng.uniform(0.0, 0.5, 50), rng.uniform(0.5, 1.0, 50)]
-    thr = threshold_at_fpr(zero_day_score(probs_benign, 0), fpr=0.05)
-    scores = np.concatenate([zero_day_score(probs_benign, 0), zero_day_score(probs_attack, 0)])
-    is_attack = np.r_[np.zeros(200), np.ones(50)]
-    m = zero_day_metrics(scores, is_attack, thr)
-    assert m["fpr"] <= 0.06 and m["detection_rate"] > 0.9 and m["auprc"] > 0.9
-    assert family_mask(np.array(["Mirai-udpplain", "DDoS-SYN", "mirai-x"]), ("Mirai",)).tolist() == [True, False, True]
-
-
-def test_report_tables():
-    rows = [{"model": m, "dataset": d, "seed": s, "macro_f1": 0.8 + 0.01 * s}
-            for m in ("a", "b") for d in ("x",) for s in range(3)]
-    agg = aggregate_seeds(rows)
-    assert agg[("a", "x")][2] == 3
-    md = markdown_table(agg)
-    assert md.startswith("| | x |") and "0.810 ±" in md

@@ -9,7 +9,6 @@ travel as one **private** Kaggle dataset; the code comes from this repository.
 
 ```bash
 python scripts/data/build_dataset.py configs/data/edge_iiotset.yaml workers=8
-python scripts/data/build_dataset.py configs/data/ton_iot.yaml workers=10
 python scripts/data/package_kaggle.py --kaggle-id <kaggle-user>/spiky-nids-shards
 kaggle datasets create -p dist/kaggle/spiky-nids-shards            # first time; private by default
 kaggle datasets version -p dist/kaggle/spiky-nids-shards -m "..."   # after a rebuild

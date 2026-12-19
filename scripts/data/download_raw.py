@@ -1,21 +1,14 @@
-"""Fetch and verify the raw captures of Edge-IIoTset and TON_IoT (plan Section 2.1).
+"""Fetch and verify the raw captures of Edge-IIoTset (plan Section 2.1).
 
     python scripts/data/download_raw.py edge_iiotset            # Kaggle API -> data/raw/edge_iiotset/, unzips
-    python scripts/data/download_raw.py ton_iot                 # prints what to fetch by hand (SharePoint share)
-    python scripts/data/download_raw.py edge_iiotset ton_iot --verify   # check what is on disk
+    python scripts/data/download_raw.py edge_iiotset --verify   # check what is on disk
 
-Nothing under data/ is tracked by git (.gitignore: data/raw/*). CIC-IoT2023 has its own script,
-scripts/data/download_cic_iot2023.py.
+Nothing under data/ is tracked by git (.gitignore: data/raw/*).
 
 Edge-IIoTset needs a Kaggle API token: kaggle.com -> Settings -> API -> "Create New Token", save the
 file as %USERPROFILE%\\.kaggle\\kaggle.json, or put KAGGLE_API_TOKEN=... (or KAGGLE_USERNAME / KAGGLE_KEY)
 in the git-ignored .env at the repo root. The IEEE DataPort
 copy needs an IEEE login in a browser and cannot be scripted.
-
-TON_IoT is a OneDrive/SharePoint share that refuses non-browser clients (HTTP 403), so it is a browser
-download: open the share, go to "1 Raw datasets" -> "Network datasets", download the pcap archives into
-data/raw/ton_iot/pcap/ and the processed network CSV from "2 Processed datasets" into
-data/raw/ton_iot/processed/. Skip the Windows, Linux and IoT telemetry folders: not network traffic.
 """
 
 from __future__ import annotations
@@ -30,9 +23,6 @@ REPO = Path(__file__).resolve().parents[2]
 RAW = REPO / "data" / "raw"
 
 KAGGLE_DATASET = "mohamedamineferrag/edgeiiotset-cyber-security-dataset-of-iot-iiot"
-TON_IOT_PAGE = "https://research.unsw.edu.au/projects/toniot-datasets"
-TON_IOT_SHARE = ("https://unsw-my.sharepoint.com/:f:/g/personal/z5025758_ad_unsw_edu_au/"
-                 "EvBTaetotpdGnW7rJQ8fCvYBh8063CNeY9W33MpRsarJaQ?e=yZlnxW")
 
 PCAP_MAGICS = {b"\xd4\xc3\xb2\xa1", b"\xa1\xb2\xc3\xd4", b"\x4d\x3c\xb2\xa1", b"\xa1\xb2\x3c\x4d",
                b"\x0a\x0d\x0d\x0a"}  # pcap LE/BE, nanosecond LE/BE, pcapng
@@ -89,20 +79,6 @@ def download_edge_iiotset(dest: Path, unzip: bool = True) -> int:
     return 0
 
 
-# ---------------------------------------------------------------- TON_IoT (browser)
-def instructions_ton_iot(dest: Path) -> int:
-    (dest / "pcap").mkdir(parents=True, exist_ok=True)
-    (dest / "processed").mkdir(parents=True, exist_ok=True)
-    print("[ton_iot] the UNSW share is a OneDrive/SharePoint folder; it answers 403 to scripts, so use a browser:\n"
-          f"  page:  {TON_IOT_PAGE}\n"
-          f"  share: {TON_IOT_SHARE}\n"
-          "  take:  '1 Raw datasets' -> 'Network datasets' (pcap archives)      -> " + str(dest / "pcap") + "\n"
-          "         '2 Processed datasets' -> network CSV (Network_dataset_*.csv) -> " + str(dest / "processed") + "\n"
-          "  skip:  Windows, Linux, IoT/IIoT telemetry folders (not network traffic)\n"
-          "  then:  unzip the pcap archives in place and run this script with --verify")
-    return 0
-
-
 # ---------------------------------------------------------------- verification
 def is_capture(path: Path) -> bool:
     try:
@@ -143,7 +119,7 @@ def verify(name: str, root: Path) -> bool:
 
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("datasets", nargs="+", choices=["edge_iiotset", "ton_iot"])
+    ap.add_argument("datasets", nargs="+", choices=["edge_iiotset"])
     ap.add_argument("--verify", action="store_true", help="only check what is on disk")
     ap.add_argument("--no-unzip", action="store_true")
     a = ap.parse_args(argv)
@@ -152,10 +128,8 @@ def main(argv: list[str]) -> int:
         dest = RAW / name
         if a.verify:
             rc |= 0 if verify(name, dest) else 1
-        elif name == "edge_iiotset":
-            rc |= download_edge_iiotset(dest, unzip=not a.no_unzip)
         else:
-            rc |= instructions_ton_iot(dest)
+            rc |= download_edge_iiotset(dest, unzip=not a.no_unzip)
     return rc
 
 

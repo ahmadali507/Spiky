@@ -11,7 +11,6 @@ import pytest
 
 from spiky.data.flows.builder import ClosedFlow, build_flows, flow_key
 from spiky.data.labels import edge_iiotset as edge
-from spiky.data.labels import ton_iot as ton
 from spiky.data.labels.base import CaptureInfo
 from spiky.data.pcap.reader import PacketRecord
 
@@ -78,105 +77,6 @@ def test_edge_rules_pair_flood_mitm_and_background():
     assert lab.label(arp("192.168.0.1"), _cap("MITM"))[0] == "MITM"        # claims the gateway's IP
     assert lab.label(arp("192.168.0.170"), _cap("MITM"))[0] is None         # its own IP: ordinary ARP
     assert lab.label(arp("192.168.0.1"), _cap("XSS"))[0] is None
-
-
-# ------------------------------------------------------------------------------------------ TON_IoT
-def test_ton_attacker_range_is_192_168_1_30_to_39():
-    assert ton.in_attacker_range("192.168.1.30") and ton.in_attacker_range("192.168.1.39")
-    assert not ton.in_attacker_range("192.168.1.40") and not ton.in_attacker_range("192.168.159.30")
-
-
-def test_ton_folder_types_cover_the_share():
-    base = Path("pcap")
-    for folder, t in (("Injection_normal", "injection"), ("MITM_normal", "mitm"), ("normal_backdoor", "backdoor"),
-                      ("normal_DDoS", "ddos"), ("normal_DoS", "dos"), ("normal_runsomware", "ransomware"),
-                      ("normal_scanning", "scanning"), ("normal_XSS", "xss"), ("password_normal", "password")):
-        assert ton.event_type_of(base / "normal_attack_pcaps" / folder / "f.pcap") == t
-        assert t in ton.FINE_CLASSES
-    assert ton.event_type_of(base / "normal_pcaps" / "normal_IoT_1.pcap") == "normal"
-
-
-def test_ton_fallback_rules(tmp_path):
-    lab = ton.TonIoTCsvJoinLabeler(tmp_path / "missing")
-    assert not lab.has_csv
-    lab.prepare(_cap(None), None)
-    ddos = _cap(None, event_type="ddos")
-    assert lab.label(_flow(_pkt("192.168.1.31", "192.168.1.152")), ddos) == ("ddos", "ip-range: attacker endpoint")
-    assert lab.label(_flow(_pkt("192.168.1.152", "8.8.8.8")), ddos)[0] == "normal"
-    assert lab.label(_flow(_pkt("192.168.1.31", "192.168.1.152")), _cap(None, event_type="normal"))[0] == "normal"
-    assert lab.label(_flow(_pkt("192.168.1.31", "224.0.0.251", proto="udp")), ddos)[0] is None
-    arp = _flow(_pkt("00:0c:29:5b:73:5b", "a4:91:b1:1e:57:90", proto="arp"))
-    assert lab.label(arp, ddos)[0] == "normal"
-
-
-def _write_arp_pcap(path: Path, link: str, claims: list[tuple[bytes, str]]) -> None:
-    """ARP replies (sender MAC, sender IP) on an Ethernet or Linux-cooked (SLL) link."""
-    import socket as _s
-
-    import dpkt
-
-    with open(path, "wb") as f:
-        w = dpkt.pcap.Writer(f, linktype=dpkt.pcap.DLT_EN10MB if link == "eth" else dpkt.pcap.DLT_LINUX_SLL)
-        for i, (mac, ip) in enumerate(claims):
-            arp = dpkt.arp.ARP(op=dpkt.arp.ARP_OP_REPLY, sha=mac, spa=_s.inet_aton(ip),
-                               tha=b"\xa4\x91\xb1\x1e\x57\x90", tpa=_s.inet_aton("192.168.1.1"))
-            if link == "eth":
-                frame = dpkt.ethernet.Ethernet(src=mac, dst=b"\xa4\x91\xb1\x1e\x57\x90",
-                                               type=dpkt.ethernet.ETH_TYPE_ARP, data=arp)
-            else:
-                frame = dpkt.sll.SLL(type=4, hrd=1, hlen=6, hdr=mac + b"\x00\x00", ethtype=0x0806, data=arp)
-            w.writepkt(bytes(frame), ts=1000.0 + i)
-
-
-@pytest.mark.parametrize("link", ["eth", "sll"])
-def test_ton_mitm_arp_rule_finds_spoofing_macs(tmp_path, link):
-    """ADR 0007: in a MITM capture an ARP flow is mitm iff an endpoint is a MAC that claims >= 3 sender IPs.
-    Works on Linux-cooked captures too (TON_IoT MITM_normal2/3), which carry no Ethernet source MAC."""
-    from spiky.data.pcap import iter_packets
-
-    spoofer, honest = b"\xd4\x3b\x04\x31\x39\x54", b"\x00\x0c\x29\x28\x72\xd1"
-    path = tmp_path / f"MITM_{link}.pcap"
-    _write_arp_pcap(path, link, [(spoofer, "192.168.1.1"), (honest, "192.168.1.152"), (spoofer, "192.168.1.152"),
-                                 (spoofer, "192.168.1.190"), (honest, "192.168.1.152"), (honest, "0.0.0.0")])
-    claims = ton.arp_claims(path)
-    assert claims == {"d4:3b:04:31:39:54": {"192.168.1.1", "192.168.1.152", "192.168.1.190"},
-                      "00:0c:29:28:72:d1": {"192.168.1.152"}}
-    lab = ton.TonIoTCsvJoinLabeler(tmp_path / "missing")
-    mitm = CaptureInfo(path=path, dataset="ton_iot", capture_label=None, extra={"event_type": "mitm"})
-    lab.prepare(mitm, None)
-    pk = list(iter_packets(path))
-    assert lab.label(_flow(pk[0]), mitm)[0] == "mitm"          # the spoofer's reply
-    assert lab.label(_flow(pk[1]), mitm)[0] == "normal"        # the honest host's own claim
-    ddos = CaptureInfo(path=path, dataset="ton_iot", capture_label=None, extra={"event_type": "ddos"})
-    lab.prepare(ddos, None)
-    assert lab.label(_flow(pk[0]), ddos)[0] == "normal"        # the rule is for MITM captures only
-
-
-def test_ton_csv_join(tmp_path):
-    d = tmp_path / "processed"
-    d.mkdir()
-    (d / "Network_dataset_1.csv").write_text(
-        "ts,src_ip,src_port,dst_ip,dst_port,proto,service,label,type\n"
-        "1000.0,192.168.1.31,4444,192.168.1.152,80,tcp,http,1,xss\n"
-        "1000.2,192.168.1.152,5555,8.8.8.8,53,udp,dns,0,normal\n"
-        "5000.0,192.168.1.152,6666,192.168.1.1,0,icmp,-,1,ddos\n", encoding="utf-8")
-    lab = ton.TonIoTCsvJoinLabeler(d, window_s=1.0)
-    assert lab.has_csv
-    lab.prepare(_cap(None), (999.0, 6000.0))
-    xss = _cap(None, event_type="xss")
-    # direction-free: the flow's first packet is the server's reply
-    assert lab.label(_flow(_pkt("192.168.1.152", "192.168.1.31", sport=80, dport=4444, ts=1000.5)), xss) == \
-        ("xss", "csv match; ip-range agrees")
-    assert lab.label(_flow(_pkt("192.168.1.152", "8.8.8.8", "udp", 5555, 53, ts=1000.0)), xss)[0] == "normal"
-    # ICMP joins on addresses only (Zeek stores type/code in the port columns)
-    # (no attacker-range endpoint, so the IP-range rule disagrees: the reason records it for the audit)
-    assert lab.label(_flow(_pkt("192.168.1.1", "192.168.1.152", "icmp", 0, 0, ts=5000.4)), xss) == \
-        ("ddos", "csv match; ip-range said normal")
-    # outside the window -> fallback, and the reason says so
-    name, why = lab.label(_flow(_pkt("192.168.1.31", "192.168.1.152", sport=4444, dport=80, ts=1003.0)), xss)
-    assert name == "xss" and why.startswith("csv: no row; ip-range")
-    lab.prepare(_cap(None), (1.0, 2.0))   # time filter: rows outside the capture are not indexed
-    assert lab.lookup(_flow(_pkt("192.168.1.31", "192.168.1.152", sport=4444, dport=80, ts=1000.0))) is None
 
 
 def test_capture_time_range_matches_a_full_pass(tmp_path):
@@ -367,22 +267,6 @@ def test_constant_train_feature_cannot_overflow_float16(tmp_path):
     assert any("inf" in p for p in validate_shard(tmp_path / "bad.npz"))
 
 
-def test_ton_cache_is_invalidated_when_the_csvs_arrive(tmp_path):
-    from spiky.data.build import BuildSpec, fingerprint
-
-    pc = tmp_path / "pcap" / "normal_pcaps" / "normal_1.pcap"
-    pc.parent.mkdir(parents=True)
-    write_test_pcap(pc)
-    csv_dir = tmp_path / "processed"
-    spec = BuildSpec(name="ton_iot", raw_dir=str(tmp_path / "pcap"), out_dir="o", interim_dir="i",
-                     labeler={"processed_csv": str(csv_dir)})
-    cap = ton.captures(tmp_path / "pcap")[0]
-    before = fingerprint(spec, cap)
-    csv_dir.mkdir()
-    (csv_dir / "Network_dataset_1.csv").write_text("ts,src_ip\n", encoding="utf-8")
-    assert fingerprint(spec, cap) != before
-
-
 def test_flow_order_split_survives_idle_gaps():
     """One early flow, then a burst at the end of a long capture (Edge-IIoTset ransomware)."""
     from spiky.data.splits import TEST, TRAIN, VAL, time_blocked_split
@@ -478,75 +362,6 @@ def test_time_range_of_a_truncated_pcapng_stops_at_the_cut(tmp_path):
     assert _time_range(path, n) == (100.0, 103.0)
 
 
-def test_ton_csv_join_whole_second_timestamps_and_bom(tmp_path):
-    """The published CSVs start with a UTF-8 BOM and store ts in whole seconds (Zeek start, cut)."""
-    d = tmp_path / "processed"
-    d.mkdir()
-    (d / "Network_dataset_10.csv").write_bytes(
-        "\ufeffts,src_ip,src_port,dst_ip,dst_port,proto,service,label,type\n"
-        "1556145104,192.168.1.30,3050,192.168.1.194,3050,tcp,-,1,dos\n".encode("utf-8"))
-    lab = ton.TonIoTCsvJoinLabeler(d, window_s=1.0)
-    lab.prepare(_cap(None), (1556145000.0, 1556146000.0))
-    assert lab.ts_resolution == 1.0
-    f = _flow(_pkt("192.168.1.194", "192.168.1.30", sport=3050, dport=3050, ts=1556145105.9))
-    assert lab.label(f, _cap(None, event_type="dos")) == ("dos", "csv match; ip-range agrees")   # 1.9 s after the stamp: in window
-    late = _flow(_pkt("192.168.1.194", "192.168.1.30", sport=3050, dport=3050, ts=1556145106.5))
-    assert lab.lookup(late) is None                                            # 2.5 s after: out
-
-
-def test_ton_parquet_index_matches_the_csv_path(tmp_path):
-    """The one-off Parquet index (build_index) must label exactly as reading the CSVs directly."""
-    d = tmp_path / "processed"
-    d.mkdir()
-    (d / "Network_dataset_1.csv").write_bytes(
-        "\ufeffts,src_ip,src_port,dst_ip,dst_port,proto,service,label,type\n"
-        "1000,192.168.1.31,4444,192.168.1.152,80,tcp,http,1,xss\n"
-        "1000,192.168.1.152,5555,8.8.8.8,53,UDP,dns,0,normal\n"
-        "5000,192.168.1.152,-,192.168.1.1,0.0,icmp,-,1,DDoS\n"
-        ",192.168.1.152,1,192.168.1.1,2,tcp,-,1,dos\n".encode("utf-8"))   # no ts: dropped on both paths
-    flows = [_flow(_pkt("192.168.1.152", "192.168.1.31", sport=80, dport=4444, ts=1001.4)),
-             _flow(_pkt("192.168.1.152", "8.8.8.8", "udp", 5555, 53, ts=1000.0)),
-             _flow(_pkt("192.168.1.1", "192.168.1.152", "icmp", 0, 0, ts=5001.9)),
-             _flow(_pkt("192.168.1.31", "192.168.1.152", sport=4444, dport=80, ts=1003.0))]
-    xss = _cap(None, event_type="xss")
-    direct = ton.TonIoTCsvJoinLabeler(d, window_s=1.0)
-    direct.prepare(xss, (999.0, 6000.0))
-    indexed = ton.TonIoTCsvJoinLabeler(d, window_s=1.0, index_dir=tmp_path / "idx")
-    path = indexed.build_index(log=lambda *_: None)
-    assert path is not None and path.exists() and indexed.build_index(log=lambda *_: None) == path   # built once
-    indexed.prepare(xss, (999.0, 6000.0))
-    assert indexed.ts_resolution == direct.ts_resolution == 1.0
-    got = [indexed.label(f, xss) for f in flows]
-    assert got == [direct.label(f, xss) for f in flows]
-    assert [g[0] for g in got] == ["xss", "normal", "ddos", "xss"] and got[3][1].startswith("csv: no row")
-    # a changed CSV listing means a new index file
-    (d / "Network_dataset_2.csv").write_text("ts,src_ip,src_port,dst_ip,dst_port,proto,label,type\n", encoding="utf-8")
-    assert ton.TonIoTCsvJoinLabeler(d, 1.0, tmp_path / "idx").index_path != path
-
-
-def test_ton_csvs_with_different_layouts_are_read_by_column_name(tmp_path):
-    """Network_dataset_6.csv has an extra `uid` column after `ts`; every file must be read by its own header."""
-    from spiky.data.labels import ton_iot as ton
-
-    d = tmp_path / "processed"
-    d.mkdir()
-    (d / "Network_dataset_1.csv").write_bytes(
-        "\ufeffts,src_ip,src_port,dst_ip,dst_port,proto,label,type\n"
-        "1000,192.168.1.31,4444,192.168.1.152,80,tcp,1,xss\n".encode("utf-8"))
-    (d / "Network_dataset_6.csv").write_bytes(
-        "\ufeffts,uid,src_ip,src_port,dst_ip,dst_port,proto,service,label,type\n"
-        "2000,Cabc,192.168.1.30,4445,192.168.1.152,80,tcp,http,1,scanning\n".encode("utf-8"))
-    flows = [_flow(_pkt("192.168.1.31", "192.168.1.152", sport=4444, dport=80, ts=1000.2)),
-             _flow(_pkt("192.168.1.30", "192.168.1.152", sport=4445, dport=80, ts=2000.5))]
-    cap = _cap(None, event_type="xss")
-    for index_dir in (None, tmp_path / "idx"):
-        lab = ton.TonIoTCsvJoinLabeler(d, window_s=1.0, index_dir=index_dir)
-        if index_dir is not None:
-            lab.build_index(log=lambda *_: None)
-        lab.prepare(cap, (999.0, 3000.0))
-        assert [lab.label(f, cap)[0] for f in flows] == ["xss", "scanning"], index_dir
-
-
 def test_classes_too_small_to_measure_are_left_out(tmp_path):
     """ADR 0007: a class with fewer than min_flows_per_split distinct flows in any split is left out, labels
     are re-indexed densely, and meta.json says what was left out and why."""
@@ -587,33 +402,3 @@ def test_proportional_quota():
     assert q.sum() == 50_000 and (q > 0).all()                 # review finding: small captures keep a slot
 
 
-def test_ton_csv_tie_rule_is_explicit(tmp_path):
-    """Several rows of one 5-tuple in one whole second: majority wins, then attack over normal; reported."""
-    d = tmp_path / "processed"
-    d.mkdir()
-    rows = ["ts,src_ip,src_port,dst_ip,dst_port,proto,label,type",
-            "100,192.168.1.31,4000,192.168.1.152,80,tcp,0,normal",
-            "100,192.168.1.31,4000,192.168.1.152,80,tcp,1,xss",          # 1 vs 1: attack wins the tie
-            "200,192.168.1.31,4001,192.168.1.152,80,tcp,0,normal",
-            "200,192.168.1.31,4001,192.168.1.152,80,tcp,0,normal",
-            "200,192.168.1.31,4001,192.168.1.152,80,tcp,1,xss"]         # 2 vs 1: majority (normal) wins
-    (d / "Network_dataset_1.csv").write_text("\n".join(rows) + "\n", encoding="utf-8")
-    lab = ton.TonIoTCsvJoinLabeler(d, window_s=1.0)
-    xss = _cap(None, event_type="xss")
-    lab.prepare(xss, (50.0, 300.0))
-    a = _flow(_pkt("192.168.1.31", "192.168.1.152", sport=4000, dport=80, ts=100.3))
-    b = _flow(_pkt("192.168.1.31", "192.168.1.152", sport=4001, dport=80, ts=200.3))
-    assert lab.lookup(a) == ("xss", True) and lab.lookup(b) == ("normal", True)
-    assert lab.label(a, xss) == ("xss", "csv match (tie); ip-range agrees")
-    assert lab.label(b, xss) == ("normal", "csv match (tie); ip-range said xss")
-
-
-def test_ton_numbered_chunks_form_one_recording(tmp_path):
-    root = tmp_path / "pcap"
-    for rel in ("normal_attack_pcaps/normal_DDoS/normal_DDoS_1.pcap", "normal_attack_pcaps/normal_DDoS/normal_DDoS_2.pcap",
-                "normal_pcaps/normal_1.pcap"):
-        (root / rel).parent.mkdir(parents=True, exist_ok=True)
-        (root / rel).write_bytes(b"")
-    recs = {c.path.name: c.extra["recording"] for c in ton.captures(root)}
-    assert recs["normal_DDoS_1.pcap"] == recs["normal_DDoS_2.pcap"] == "normal_attack_pcaps/normal_DDoS"
-    assert recs["normal_1.pcap"] == "normal_pcaps"

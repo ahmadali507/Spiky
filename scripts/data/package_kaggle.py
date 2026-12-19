@@ -32,9 +32,6 @@ CITATIONS = {
     "edge_iiotset": "Ferrag, Friha, Hamouda, Maglaras, Janicke. Edge-IIoTset: A New Comprehensive Realistic Cyber "
                     "Security Dataset of IoT and IIoT Applications for Centralized and Federated Learning. IEEE "
                     "Access 10 (2022). DOI 10.1109/ACCESS.2022.3165809.",
-    "ton_iot": "Moustafa. A new distributed architecture for evaluating AI-based security systems at the edge: "
-               "Network TON_IoT datasets. Sustainable Cities and Society 72 (2021). DOI 10.1016/j.scs.2021.102994. "
-               "(TON_IoT is free for academic research; cite the dataset papers listed on its UNSW page.)",
 }
 
 
@@ -133,7 +130,7 @@ def main() -> int:
     kid = a.kaggle_id or "INSERT-KAGGLE-USERNAME/spiky-nids-shards"
     (out / "dataset-metadata.json").write_text(json.dumps(
         {"title": a.title, "id": kid, "licenses": [{"name": "other"}],
-         "subtitle": "Edge-IIoTset and TON_IoT flows as masked packet sequences",
+         "subtitle": "Edge-IIoTset flows as masked packet sequences",
          "description": f"Built {time.strftime('%Y-%m-%d')} from commit {commit or 'unknown'}; see README.md."},
         indent=2), encoding="utf-8")
     size = sum(f.stat().st_size for f in out.rglob("*") if f.is_file())

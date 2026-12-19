@@ -19,9 +19,8 @@ python scripts/eval/run_harness.py runs/teacher_synthetic/best.pt data/synthetic
 `--step` evaluates through `step()` and is the cheap proof that the streaming path is what gets measured.
 
 **Also built:** `spiky/eval/stats.py` (paired t-test over seeds, bootstrap CI over flows, the plan's
-pass rule), `spiky/eval/zero_day.py` (score = 1 − p(benign), threshold at 5% benign-validation FPR,
-detection rate / FPR / AUPRC, family masks), `spiky/eval/cross_dataset.py` (the six ordered pairs,
-shared-label filtering), `spiky/eval/report.py` (seed aggregation → mean ± std Markdown tables).
+pass rule), `spiky/eval/cross_dataset.py` (ordered dataset pairs, shared-label filtering; Edge-IIoTset
+only for now, so no pairs). Seed mean ± std tables are `spiky/baselines/results.py`.
 Tests: `tests/test_eval.py`.
 
 **The sweep over models × datasets × seeds** is `scripts/baselines/run_baselines.py`: it trains any

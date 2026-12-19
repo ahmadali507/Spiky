@@ -66,13 +66,13 @@ def test_stage2_chain_teacher_stage1_stage2(tmp_path):
     write_dataset(data, n_flows=240, seed=0)
     base = {"data.dir": str(data), "device": "cpu", "train.epochs": 1, "train.batch_size": 64, **SMALL}
     for model in ("mamba_teacher", "spiking_mamba"):
-        r = run_job(Job(model, "synthetic", 0), run_root=tmp_path / "runs" / "baselines", tuned_dir=None,
+        r = run_job(Job(model, "synthetic", 0), run_root=tmp_path / "runs" / "baselines",
                     overrides=base, eval_splits=("val",))
         assert r["status"] == "done", r
     over = {**base, "train.epochs": 2, "train.distill.ckpt_root": str(tmp_path), "train.distill.lambda_sparse": 0.01,
             "train.distill.state_warmup_epochs": 1}
     r = run_job(Job("spiking_mamba", "synthetic", 0), train_config="configs/train/stage2.yaml",
-                run_root=tmp_path / "runs" / "stage2", tuned_dir=None, overrides=over, eval_splits=("val", "test"))
+                run_root=tmp_path / "runs" / "stage2", overrides=over, eval_splits=("val", "test"))
     assert r["status"] == "done", r
     run = tmp_path / "runs" / "stage2" / "synthetic" / "spiking_mamba" / "seed0"
     rows = [json.loads(line) for line in (run / "metrics.jsonl").read_text(encoding="utf-8").splitlines()]
@@ -88,12 +88,12 @@ def test_stage2_refuses_a_teacher_that_saw_another_input_view(tmp_path):
     data = tmp_path / "data"
     write_dataset(data, n_flows=200, seed=0)
     base = {"data.dir": str(data), "device": "cpu", "train.epochs": 1, "train.batch_size": 64, **SMALL}
-    r = run_job(Job("mamba_teacher", "synthetic", 0), run_root=tmp_path / "runs" / "baselines", tuned_dir=None,
+    r = run_job(Job("mamba_teacher", "synthetic", 0), run_root=tmp_path / "runs" / "baselines",
                 overrides={**base, "data.shortcut_features": "keep"}, eval_splits=("val",))
     assert r["status"] == "done"
     with pytest.raises(ValueError, match="TTL/window"):
         run_job(Job("spiking_mamba", "synthetic", 0), train_config="configs/train/stage2.yaml",
-                run_root=tmp_path / "runs" / "stage2", tuned_dir=None, eval_splits=("val",),
+                run_root=tmp_path / "runs" / "stage2", eval_splits=("val",),
                 overrides={**base, "train.distill.ckpt_root": str(tmp_path), "train.distill.init_ckpt": None})
 
 
@@ -127,11 +127,11 @@ def test_a_tuning_run_never_computes_test(tmp_path):
     write_dataset(data, n_flows=240, seed=0)
     base = {"data.dir": str(data), "device": "cpu", "train.epochs": 1, "train.batch_size": 64, **SMALL}
     for model in ("mamba_teacher", "spiking_mamba"):
-        run_job(Job(model, "synthetic", 0), run_root=tmp_path / "runs" / "baselines", tuned_dir=None,
+        run_job(Job(model, "synthetic", 0), run_root=tmp_path / "runs" / "baselines",
                 overrides=base, eval_splits=("val",))
     over = {**base, "train.distill.ckpt_root": str(tmp_path), "train.eval_test": False}
     r = run_job(Job("spiking_mamba", "synthetic", 0), train_config="configs/train/stage2.yaml",
-                run_root=tmp_path / "runs" / "tune", tuned_dir=None, overrides=over, eval_splits=("val",))
+                run_root=tmp_path / "runs" / "tune", overrides=over, eval_splits=("val",))
     assert r["status"] == "done", r
     run = tmp_path / "runs" / "tune" / "synthetic" / "spiking_mamba" / "seed0"
     text = (run / "metrics.jsonl").read_text(encoding="utf-8")

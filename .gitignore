@@ -18,7 +18,6 @@ data/raw/*
 data/processed/*
 data/synthetic/*
 data/interim/*
-!data/**/.gitkeep
 
 # Experiment outputs
 runs/

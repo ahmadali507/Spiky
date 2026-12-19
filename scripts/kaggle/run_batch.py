@@ -39,11 +39,11 @@ SRC = WORK / "spiky"
 STOP_STARTING_AFTER_H = 10.5          # a Kaggle session ends at 12 h; a job started later may not finish
 KILL_AFTER_H = 11.5                   # stop jobs still running then, so the outputs are packed before Kaggle's
                                       # 12 h limit ends the session (a killed session may keep no output at all)
-# rough GPU hours per job on a T4 (Edge-IIoTset = 1; TON_IoT has ~2.9x its train flows): longest first
+# rough GPU hours per job on a T4 (Edge-IIoTset = 1): longest first
 COST = {"spiking_mamba": 6.0, "spiking_ssm_nonselective": 6.0,
         "mamba_teacher": 3.0, "mamba_fixed_k": 3.0, "snn": 2.5, "transformer": 0.7, "cnn_lstm": 0.5,
         "xgboost_prefix": 0.6}
-SIZE = {"edge_iiotset": 1.0, "ton_iot": 2.9, "cic_iot2023": 2.0}
+SIZE = {"edge_iiotset": 1.0}
 T0 = time.time()
 # the snapshot's package first, before any installed copy of spiky
 ENV = {**os.environ, "PYTHONPATH": os.pathsep.join([str(SRC), os.environ.get("PYTHONPATH", "")]).rstrip(os.pathsep),
@@ -177,7 +177,7 @@ def worker(gpu: int, label: str, jobs: queue.Queue, results: list, config: str |
         log(f"{label} start {name}")
         t = time.time()
         cmd = [sys.executable, "scripts/baselines/run_baselines.py", "--models", job["model"], "--datasets", job["ds"],
-               "--seeds", *map(str, job["seeds"]), "--label-key", job["key"], "--no-tuned",
+               "--seeds", *map(str, job["seeds"]), "--label-key", job["key"],
                "--run-root", job["run_root"], *(["--config", config] if config else []),
                *(["--set", *job["set"]] if job["set"] else [])]
         env = {**ENV, "CUDA_VISIBLE_DEVICES": str(gpu)}

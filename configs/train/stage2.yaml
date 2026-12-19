@@ -2,7 +2,7 @@
 # halting + sparsity, starting from the Stage 1 checkpoint. Same loop as Stage 1 and the baselines
 # (spiky/train/train_teacher.py); the distillation terms are spiky/train/distill.py.
 #   python -m spiky.train.train_student [--model spiking_ssm_nonselective] [--set key=value ...]   (--smoke: synthetic)
-#   python scripts/baselines/run_baselines.py --config configs/baselines/stage2.yaml --no-tuned   (batches)
+#   python scripts/baselines/run_baselines.py --config configs/baselines/stage2.yaml   (batches)
 # Checkpoint paths are templates ({dataset}, {model}, {seed}) under train.distill.ckpt_root.
 defaults:
   - configs/train/baseline.yaml
