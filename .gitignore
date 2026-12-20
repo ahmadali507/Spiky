@@ -14,10 +14,15 @@ venv/
 htmlcov/
 
 # Data: raw PCAPs and processed tensors never go in git (548 GB primary dataset)
+data/edge_iot/Edge-IIoTset dataset/
 data/raw/*
 data/processed/*
 data/synthetic/*
 data/interim/*
+
+# Simulation: the per-capture flow index is rebuilt from the pcaps (hundreds of MB)
+simulation/scenarios/cache/
+simulation/scenarios/built
 
 # Experiment outputs
 runs/

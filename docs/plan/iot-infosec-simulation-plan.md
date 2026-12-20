@@ -1,6 +1,6 @@
 # IoT and InfoSec deliverables: replay-based gateway simulation
 
-Implementation plan · 20 December 2026
+Implementation plan · 20 December 2026 · implemented the same day (Section 6 lists what changed on the way)
 
 The deep-learning deliverable (the Spiking Mamba model, its report and presentation) is done. This plan covers
 what remains: an implementation, report and presentation from the **IoT** perspective and from the
@@ -164,10 +164,13 @@ simulation/
   gateway.py           flow table, model step(), halting, alerts, block list, metrics
   rules.py             rule-based NIDS (ACL, threshold and signature rules)
   server.py            Server-Sent Events server for the dashboard
-  dashboard/           index.html, JS and CSS (vis-network)
+  dashboard/           index.html, JS and CSS
   evaluate.py          offline run of all scenarios; writes the report tables
   tests/               small tests on synthetic data
 ```
+
+As built there are also `network.py` (address plan), `scenario.py` (file format), `perturb.py` (evasion) and
+`results/` (the tables).
 
 ## 5. Order of work
 
@@ -179,7 +182,27 @@ Each step leaves something usable.
 4. Dashboard, then record the video.
 5. Optional evasion test.
 
-## 6. Status
+## 6. Status: implemented
 
-Plan agreed on 20 December 2026. Implementation starts once the Stage 2 student checkpoint and the test-split
-pcaps have been downloaded from Kaggle.
+Everything in Sections 2.1 to 2.6 is built in `simulation/`, including the optional evasion test.
+`simulation/README.md` explains how to run it and `simulation/results/results.md` holds the tables.
+The written-only parts of Section 3 (threat model, ATT&CK mapping, deployment architecture), the two reports,
+the presentations and the video are not done.
+
+What changed against the plan, and why:
+
+| Plan | As built | Reason |
+|---|---|---|
+| "Test-split pcaps" downloaded from Kaggle | The full raw captures in `data/`. A first pass (`scenarios/index.py`) recomputes the split of every flow; scenarios take windows from each capture's test region and every flow carries its split tag. | The repository's test split is per flow sequence (ADR 0007), not per file, so there is no "test pcap". The recomputed per-class test counts equal the shard's `meta.json`. Reported numbers use test flows only. |
+| S2 to S4 with one or two attacks each | S2: three reconnaissance attacks. S3: four floods. S4: four application attacks. S5: a seven-step kill chain. Plus `E_Normal` and one `E_<class>` set per attack class for the tables. | The demo scenarios are short and mixed; per-class detection rates need each capture's whole test region. |
+| One attacker | Up to four attacker hosts; S2 to S4 use one per phase. | Blocking the first attacker would otherwise hide every later phase of the demo. |
+| "Add the source to a block list" | Two responses: quarantine of the offending host (never the router or the edge server), or, when the source address was forged, an anti-spoofing filter on the interface it came in on. The alerting packet itself is dropped. | The floods forge a new source per packet, so a per-address block list does nothing against them. |
+| Decision rule: alert, or dismiss the flow as benign | Default "monitor": a flow is inspected until it alerts or ends, as in ADR 0012. "decide once" (also dismiss on a benign halt) is an option. | ADR 0012's validated numbers are for monitoring. |
+| Latency compared with the line-rate budget | A queue model: one worker, lag = finish time minus arrival time. | Shows directly whether the gateway keeps up, including the backlog a flood builds. |
+| (not planned) | Replay causality rule: answers to dropped opening packets are not sent. | Without it the victim's recorded replies to blocked packets are replayed and scored as attack traffic. |
+| (not planned) | The gateway thread is pinned to one core at raised priority; performance and efficiency cores are timed apart. | Unpinned timings varied by a factor of three on this CPU. |
+| Energy from the existing counter, per packet | Metered on every 8th inspected packet; those packets are left out of the timings. | Counting operations costs about as much as the inference. |
+| vis-network topology | Hand-written SVG and a canvas, no dependency. | Works offline and needs no download. |
+| Detection table with false alarms per hour | False alarms as a share of benign flows. | The benign timeline is thinned, so a per-hour rate would not mean anything. |
+| Integer-only ONNX audit as edge evidence | Not re-run here; the cost table reports float32 PyTorch timings, state size and operation-count energy. | Already covered by `spiky/deploy` and guide 06. |
+| Event log file for exact replay | `results/runs.json` holds every evaluation run's summary; the dashboard does not write a log. | Scenario files already make a run repeatable. |
