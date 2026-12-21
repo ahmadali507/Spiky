@@ -139,6 +139,12 @@ through.
 - **Network.** Blue dots are benign packets, red dots attack packets (ground truth, which the gateway never
   sees), hollow red dots packets dropped at the gateway. A device under attack gets a red outline, a blocked
   attacker a dashed one.
+- **Timeline.** Red bands are the attack phases, black ticks the alerts. Click anywhere on it (or use the
+  arrow keys, 5 s a step) to jump straight to that moment. What is jumped over is left out: those packets
+  never reach the gateway and are not in the tiles or the phase table, and a flow that began earlier is
+  picked up mid-stream. A jump backward is a fresh run that begins at that moment. For numbers, let a
+  scenario play through; the jump is for showing one phase.
+- **Speed.** 0.1× to 4×, changeable during a run. The slow speeds are for watching a single attack.
 - **Alerts and blocks.** Each alert shows the ground truth next to it. Click a Spiking Mamba alert to open the
   **flow inspector**: class confidence and halting probability after each packet, and the threshold it crossed.
 - **Tiles.** Attack packets stopped and delivered, benign packets dropped, benign flows flagged, energy.
@@ -148,8 +154,8 @@ through.
 
 ## What the evaluation measures
 
-`python -m simulation.evaluate` writes `results/results.md`, `summary.json` (shown at the bottom of the
-dashboard) and `runs.json`.
+`python -m simulation.evaluate` writes `results/results.md`, `summary.json` and `runs.json`. The dashboard
+shows live runs only; the evaluation tables are in `results/results.md`.
 
 | Part | Mode | What it answers |
 |---|---|---|

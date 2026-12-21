@@ -30,6 +30,7 @@
     </fieldset>
     <label>Speed
       <select id="speed">
+        <option value="0.1">0.1×</option><option value="0.25">0.25×</option>
         <option value="0.5">0.5×</option><option value="1" selected>1×</option>
         <option value="2">2×</option><option value="4">4×</option>
       </select>
@@ -55,8 +56,9 @@
       <li><span class="dot dropped"></span>dropped at the gateway</li>
       <li><span class="ring"></span>device under attack</li>
     </ul>
-    <div id="timeline" aria-label="Scenario timeline">
-      <div id="tl-track"><div id="tl-phases"></div><div id="tl-marks"></div><div id="tl-now"></div></div>
+    <div id="timeline">
+      <div id="tl-track" role="slider" tabindex="0" aria-label="Scenario time: click to jump, arrow keys move 5 seconds"
+           aria-valuemin="0" aria-valuemax="0" aria-valuenow="0"><div id="tl-phases"></div><div id="tl-marks"></div><div id="tl-now"></div><div id="tl-hover" hidden></div><div id="tl-target" hidden></div></div>
       <div id="tl-axis"><span>0 s</span><span id="tl-time"></span><span id="tl-end"></span></div>
     </div>
   </section>
@@ -103,11 +105,6 @@
       <figure><figcaption>Energy per inspected packet <b id="c-nj-v"></b></figcaption><div id="c-nj" class="chart"></div></figure>
       <figure><figcaption>Spiking activity <b id="c-spk-v"></b></figcaption><div id="c-spk" class="chart"></div></figure>
     </div>
-  </section>
-
-  <section class="card results" id="results-card" hidden>
-    <div class="card-head"><h2>Offline evaluation</h2><p id="results-sub"></p></div>
-    <div id="results"></div>
   </section>
 </main>
 <div id="tip" role="tooltip" hidden></div>

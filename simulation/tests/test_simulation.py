@@ -300,6 +300,23 @@ def test_replay_does_not_send_the_answer_to_a_dropped_request():
     assert not r.unsent.any() and r.flows[0]["forwarded"] == 2
 
 
+def test_replay_jumps_straight_to_a_time():
+    """A jump leaves out every packet before the target: none reaches the gateway, none is scored."""
+    import time
+
+    packets = [http(0.0, ATTACKER, b"EVIL")] + [pkt(30.0 + i, SENSOR, EDGE, dport=1883) for i in range(4)]
+    packets[0].tcp_flags = SYN
+    sc = scenario(packets, labels=[8, 0, 0, 0, 0])
+    seen = []
+    t0 = time.perf_counter()
+    r = replay(sc, Pipeline("spiky", ips=True, gateway=gateway()), realtime=True, speed=1.0, seek=lambda: 31.5,
+               on_packet=lambda i, sp, o, lag, fr: seen.append(time.perf_counter() - t0))
+    assert len(seen) == 2 and not r.alerts and 0 not in r.flows     # the attack at 0 s and two packets left out
+    assert r.flows[1]["n"] == 2
+    assert seen[0] < 0.4                                # the replay lands on the first packet past the target
+    assert 0.8 < seen[1] - seen[0] < 1.5                # and from there packets are paced again
+
+
 def test_both_detectors_share_one_block():
     """A host blocked by the model is dropped before the rules look at it again."""
     packets = [http(0.0, ATTACKER, b"EVIL")]

@@ -5,10 +5,12 @@
 Standard library only: one HTTP server, one replay thread, Server-Sent Events to the page.
 
     GET  /                  the dashboard (simulation/dashboard/index.html)
-    GET  /api/scenarios     the built scenarios, the network's devices and the last evaluation summary
+    GET  /api/scenarios     the built scenarios and the network's devices
     POST /api/start         {"scenario": "S2", "detector": "spiky|rules|both", "ips": true, "speed": 1,
                              "policy": "monitor|decide_once"}
     POST /api/speed         {"speed": 2}
+    POST /api/seek          {"t": 42.0}   jump straight to that scenario time; what is jumped over is left out
+                                          (backward: a fresh run that begins there)
     POST /api/stop
     GET  /api/events        the event stream: "start", then a "tick" about every 100 ms, then "end"
 
@@ -31,7 +33,7 @@ import numpy as np
 
 from simulation import network
 from simulation.gateway import TAU, Gateway, load_student
-from simulation.paths import RESULTS_DIR, SCENARIO_DIR, SIM
+from simulation.paths import SCENARIO_DIR, SIM
 from simulation.replay import DETECTORS, PhaseTracker, Pipeline, replay, summarise
 from simulation.scenario import Scenario, load
 
@@ -84,6 +86,9 @@ class Simulation:
         self.stop_flag = threading.Event()
         self.speed = 1.0
         self.core: int | None = 0
+        self.params: tuple | None = None      # (scenario, detector, ips, policy) of the last run
+        self.seek_to: float | None = None     # scenario time the current run is skipping ahead to
+        self.now_ts = 0.0                     # scenario time the current run has reached
         self.lock = threading.Lock()
         try:
             import psutil
@@ -97,10 +102,8 @@ class Simulation:
         index = SCENARIO_DIR / "index.json"
         known = json.loads(index.read_text(encoding="utf-8")) if index.exists() else {}
         items = [{"name": n, **known.get(n, {})} for n in sorted(p.name[:-8] for p in SCENARIO_DIR.glob("*.json.gz"))]
-        results = RESULTS_DIR / "summary.json"
         return {"scenarios": items, "class_names": self.class_names, "tau": TAU,
-                "devices": [vars(d) for d in network.DEVICES.values()],
-                "results": json.loads(results.read_text(encoding="utf-8")) if results.exists() else None}
+                "devices": [vars(d) for d in network.DEVICES.values()]}
 
     def scenario(self, name: str) -> Scenario:
         if name not in self.scenarios:
@@ -110,13 +113,29 @@ class Simulation:
     # ---- one run -----------------------------------------------------------------------------------------
     def start(self, name: str, detector: str, ips: bool, speed: float, policy: str) -> None:
         assert detector in DETECTORS and policy in ("monitor", "decide_once")
+        self.scenario(name)                       # an unknown scenario fails here, not in the thread
         with self.lock:
-            self.stop()
-            self.speed = float(speed)
-            self.stop_flag = threading.Event()
-            self.thread = threading.Thread(target=self._run, args=(name, detector, ips, policy, self.stop_flag),
-                                           daemon=True)
-            self.thread.start()
+            self.speed = min(max(float(speed), 0.05), 50.0)
+            self._launch((name, detector, ips, policy), None)
+
+    def _launch(self, params: tuple, seek_to: float | None) -> None:
+        self.stop()
+        self.params, self.seek_to, self.now_ts = params, seek_to, 0.0
+        self.stop_flag = threading.Event()
+        self.thread = threading.Thread(target=self._run, args=(*params, self.stop_flag), daemon=True)
+        self.thread.start()
+
+    def seek(self, t: float) -> None:
+        """Jump straight to scenario time `t`. A jump forward leaves out the packets in between and keeps the
+        gateway's state; a jump backward is a fresh run (new gateway, scores at zero) that begins at `t`."""
+        with self.lock:
+            if self.params is None:
+                raise ValueError("no run to move in: start a scenario first")
+            t = min(max(float(t), 0.0), self.scenario(self.params[0]).duration)
+            if self.thread and self.thread.is_alive() and t >= self.now_ts:
+                self.seek_to = t
+            else:
+                self._launch(self.params, t if t > 0 else None)
 
     def stop(self) -> None:
         if self.thread and self.thread.is_alive():
@@ -134,6 +153,7 @@ class Simulation:
         self.hub.publish({"type": "start", "scenario": name, "title": sc.title, "description": sc.description,
                           "duration": sc.duration, "packets": len(sc.packets), "flows": len(sc.flows),
                           "detector": detector, "ips": ips, "policy": policy, "phases": sc.phases,
+                          "seek": self.seek_to,
                           "devices": sc.meta.get("devices", []), "tau": pipe.gateway.tau if pipe.gateway else None,
                           "state_bytes": pipe.gateway.state_bytes if pipe.gateway else 0})
         score = {"a_pk": 0, "a_fwd": 0, "b_pk": 0, "b_drop": 0, "a_fl": 0, "a_fl_flag": 0, "b_fl": 0,
@@ -148,8 +168,10 @@ class Simulation:
             nj, spk = tick.pop("_nj"), tick.pop("_spk")
             moves = tick.pop("_moves")
             gw = pipe.gateway
+            target = self.seek_to
             tick.update({
                 "type": "tick", "t": round(now_ts, 3), "moves": [[*k, v] for k, v in moves.items()],
+                "seek": target if target is not None and now_ts < target else None,
                 "gw": {"lat": round(float(np.median(lat)), 3) if lat else None,
                        "model": round(float(np.median(mlat)), 3) if mlat else None,
                        "lag": round(lag_ms, 1), "flows": len(gw.flows) if gw else 0,
@@ -165,13 +187,15 @@ class Simulation:
             last_flush = time.perf_counter()
 
         def on_packet(i, sp, o, lag_ms, fr):
+            r = sp.rec
+            self.now_ts = r.ts
             if o.by == "replay":                  # an answer to a dropped request: never sent, nothing to draw
                 return
-            r = sp.rec
             attack = sp.label != 0
             drop = o.action == "drop"
-            key = (network.source_device(r), network.device_of(r.dst), int(attack), int(drop))
-            tick["_moves"][key] = tick["_moves"].get(key, 0) + 1
+            if self.seek_to is None or r.ts >= self.seek_to:      # packets skipped over are not drawn
+                key = (network.source_device(r), network.device_of(r.dst), int(attack), int(drop))
+                tick["_moves"][key] = tick["_moves"].get(key, 0) + 1
             tick["n"] += 1
             tick["drop"] += drop
             score["packets"] += 1
@@ -209,10 +233,11 @@ class Simulation:
                 flush(r.ts, lag_ms)
 
         result = replay(sc, pipe, realtime=True, speed=lambda: self.speed, on_packet=on_packet,
-                        stop=stop_flag.is_set, core=self.core)
+                        stop=stop_flag.is_set, core=self.core, seek=lambda: self.seek_to)
         flush(result.ts[-1] if len(result.ts) else 0.0, float(result.lag_ms[-1]) if len(result.lag_ms) else 0.0)
         pipe.close()
         summary = summarise(sc, result)
+        summary["packets"] = score["packets"]          # packets jumped over were not played
         summary["energy_uj_total"] = round(float(result.energy_nj.sum()) / 1e3, 2)
         self.hub.publish({"type": "end", "stopped": stop_flag.is_set(), "summary": summary})
 
@@ -268,6 +293,8 @@ def make_handler(sim: Simulation):
                               float(req.get("speed", 1.0)), str(req.get("policy", "monitor")))
                 elif self.path == "/api/speed":
                     sim.speed = min(max(float(req["speed"]), 0.05), 50.0)
+                elif self.path == "/api/seek":
+                    sim.seek(float(req["t"]))
                 elif self.path == "/api/stop":
                     sim.stop()
                 else:

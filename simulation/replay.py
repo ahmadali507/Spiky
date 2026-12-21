@@ -134,11 +134,16 @@ def new_flow_record(sp: SimPacket) -> dict:
 
 
 def replay(sc: Scenario, pipe: Pipeline, *, realtime: bool = False, speed=1.0, on_packet=None, stop=None,
-           limit: int | None = None, core: int | None = None) -> RunResult:
+           limit: int | None = None, core: int | None = None, seek=None) -> RunResult:
     """Run every packet of `sc` through `pipe`. `speed` may be a number or a callable returning the current
     speed (the dashboard's slider). `on_packet(i, sp, outcome, lag_ms, flow_record)` is called per packet;
     `stop()` returning True ends the run early. A flow record's `n`, `forwarded` and `dropped` count the
-    packets that reached the gateway; `unsent` counts the answers that were never sent (see Causality)."""
+    packets that reached the gateway; `unsent` counts the answers that were never sent (see Causality).
+
+    `seek()` (real-time mode) returns a scenario time to jump to, or None. The jump is immediate: packets
+    before that time are left out, so they never reach the gateway and are not scored, and the replay
+    continues with the first packet at or after it. The gateway therefore knows nothing of what was jumped
+    over: no alerts or blocks from it, and a flow that began earlier is picked up mid-stream."""
     pin_current_thread(core)
     packets = sc.packets if limit is None else sc.packets[:limit]
     n = len(packets)
@@ -154,15 +159,34 @@ def replay(sc: Scenario, pipe: Pipeline, *, realtime: bool = False, speed=1.0, o
     sim_wall = 0.0                    # arrival time of the current packet at the replay speed (real-time mode)
     prev_ts = 0.0
     done = 0
+    skipping = False
+
+    def skip_to() -> float | None:
+        return seek() if seek is not None else None
+
     for i, sp in enumerate(packets):
         if stop is not None and stop():
             break
         if realtime:
             sim_wall += (sp.rec.ts - prev_ts) / max(get_speed(), 1e-6)
             prev_ts = sp.rec.ts
-            wait = sim_wall - (time.perf_counter() - wall0)
-            if wait > 0:
-                time.sleep(wait)
+            target = skip_to()
+            skipping = skipping or (target is not None and sp.rec.ts < target)
+            while not skipping:           # wait in short slices, so a stop or a jump is noticed at once
+                wait = sim_wall - (time.perf_counter() - wall0)
+                if wait <= 0 or (stop is not None and stop()):
+                    break
+                target = skip_to()
+                skipping = target is not None and sp.rec.ts < target
+                if not skipping:
+                    time.sleep(min(wait, 0.05))
+            if skipping:
+                if sp.rec.ts < target:    # jumped over: this packet is left out of the run
+                    label[i], ts[i] = sp.label, sp.rec.ts
+                    done = i + 1
+                    continue
+                wall0 = time.perf_counter() - sim_wall      # the jump lands here: paced again from now
+                skipping = False
         fr = flows.get(sp.flow)
         if fr is None:
             fr = flows[sp.flow] = new_flow_record(sp)

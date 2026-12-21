@@ -79,7 +79,7 @@ fieldset.seg input:focus-visible + span { outline: 2px solid var(--series-1); ou
 main {
   display: grid; gap: 14px; padding: 14px 20px 32px;
   grid-template-columns: minmax(0, 2fr) minmax(300px, 1fr);
-  grid-template-areas: "topo feed" "tiles tiles" "phases inspector" "health health" "results results";
+  grid-template-areas: "topo feed" "tiles tiles" "phases inspector" "health health";
 }
 .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; min-width: 0; }
 .card-head { display: flex; flex-wrap: wrap; gap: 2px 14px; align-items: baseline; margin-bottom: 10px; }
@@ -90,9 +90,8 @@ main {
 .phases { grid-area: phases; }
 .inspector { grid-area: inspector; }
 .health { grid-area: health; }
-.results { grid-area: results; }
 @media (max-width: 1100px) {
-  main { grid-template-columns: minmax(0, 1fr); grid-template-areas: "topo" "feed" "tiles" "phases" "inspector" "health" "results"; }
+  main { grid-template-columns: minmax(0, 1fr); grid-template-areas: "topo" "feed" "tiles" "phases" "inspector" "health"; }
   .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
@@ -135,6 +134,11 @@ main {
 #tl-phases > div > span { display: block; overflow: hidden; text-overflow: ellipsis; }
 #tl-marks > i { position: absolute; bottom: 0; width: 2px; height: 12px; background: var(--text-primary); }
 #tl-now { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--series-1); left: 0; }
+#tl-track.live { cursor: pointer; }
+#tl-track:focus-visible { outline: 2px solid var(--series-1); outline-offset: 2px; }
+#tl-hover { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--text-secondary); pointer-events: none; }
+#tl-target { position: absolute; top: 0; bottom: 0; width: 0; border-left: 2px dashed var(--series-1); pointer-events: none; }
+#tl-phases, #tl-marks { pointer-events: none; }
 #tl-axis { display: flex; justify-content: space-between; font-size: 11px; color: var(--text-secondary); margin-top: 3px; font-variant-numeric: tabular-nums; }
 
 /* alert feed */
@@ -163,8 +167,6 @@ table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
 th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
 th { color: var(--text-secondary); font-weight: 500; font-size: 11.5px; }
 td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
-#results { overflow-x: auto; }
-#results h3 { margin: 12px 0 4px; color: var(--text-primary); font-size: 13px; font-weight: 650; }
 
 /* charts */
 .charts { display: grid; gap: 14px 18px; grid-template-columns: repeat(3, minmax(0, 1fr)); }

@@ -268,7 +268,7 @@ function makeCharts() {
 
 /* ---------- run state ---------- */
 function resetRun(start) {
-  run = { start, lastT: 0, alerts: 0, blocks: 0, lastDraw: 0, ended: false, selected: null };
+  run = { start, lastT: 0, alerts: 0, blocks: 0, lastDraw: 0, ended: false, selected: null, skipping: false };
   $("scenario-title").textContent = `${start.scenario}: ${start.title}`;
   $("scenario-desc").textContent = start.description;
   const det = { spiky: "Spiking Mamba", rules: "rule-based detector", both: "rules, then Spiking Mamba" }[start.detector];
@@ -302,12 +302,14 @@ function resetRun(start) {
     label.style.maxWidth = `${Math.max(12, (trackWidth * (next - p.t0)) / start.duration - 12)}px`;
     label.textContent = p.name;
     d.append(label);
-    d.title = `${p.name}: ${fmt(p.t0)} to ${fmt(p.t1)} s`;
     ph.append(d);
   });
   $("tl-end").textContent = `${fmt(start.duration, 0)} s`;
   $("tl-now").style.left = "0%";
   $("tl-time").textContent = "";
+  $("tl-track").classList.add("live");
+  $("tl-track").setAttribute("aria-valuemax", Math.round(start.duration));
+  showSeek(start.seek);
   // phases table
   const tb = document.querySelector("#phase-table tbody");
   tb.replaceChildren();
@@ -350,7 +352,9 @@ function onTick(t) {
     if (attack && !dropped && nodes[dst]) nodes[dst].hitUntil = now + 900;
   }
   $("tl-now").style.left = `${Math.min(100, (100 * t.t) / s.duration)}%`;
-  $("tl-time").textContent = `now at ${fmt(t.t)} s`;
+  $("tl-time").textContent = t.seek === null ? `now at ${fmt(t.t)} s` : `skipping ahead: ${fmt(t.t)} of ${fmt(t.seek)} s`;
+  $("tl-track").setAttribute("aria-valuenow", Math.round(t.t));
+  showSeek(t.seek);
   const dt = t.t - run.lastT;
   const g = t.gw;
   charts.lat.push(t.t, g.lat);
@@ -393,7 +397,10 @@ function onTick(t) {
     const c = rows[i] && rows[i].cells;
     if (!c || c.length < 6) return;
     const ph = s.phases[i];
-    if (p.t_first === null) return;
+    if (p.t_first === null) {
+      if (t.t > ph.t1 && c[5].textContent === "waiting") c[5].textContent = "jumped over";
+      return;
+    }
     c[4].textContent = `${fmtInt(p.forwarded)} of ${fmtInt(p.packets)}`;
     if (p.t_alert !== null) {
       const ms = Math.max(0, (p.t_alert - p.t_first) * 1000);
@@ -479,41 +486,56 @@ function onEnd(e) {
   $("stop").disabled = true;
   const s = e.summary;
   $("gw-state").textContent = e.stopped ? "stopped" : "scenario finished";
+  $("tl-target").hidden = true;
   $("feed-count").textContent += e.stopped ? " · stopped" : ` · finished: ${fmtInt(s.packets)} packets in ${fmt(s.wall_s, 0)} s`;
 }
 
-/* ---------- offline evaluation tables ---------- */
-function renderResults(res) {
-  if (!res || !res.tables) return;
-  $("results-card").hidden = false;
-  $("results-sub").textContent = res.note || "";
-  const host = $("results");
-  host.replaceChildren();
-  for (const t of res.tables) {
-    const h = document.createElement("h3");
-    h.textContent = t.title;
-    host.append(h);
-    if (t.note) { const p = document.createElement("p"); p.textContent = t.note; p.style.cssText = "font-size:12px;color:var(--text-secondary);margin-bottom:4px"; host.append(p); }
-    const table = document.createElement("table");
-    const tr = table.createTHead().insertRow();
-    const text = new Set(t.text_columns || [0]);          // indexes of the left-aligned (text) columns
-    t.columns.forEach((c, i) => {
-      const th = document.createElement("th");
-      th.textContent = c;
-      if (!text.has(i)) th.className = "num";
-      tr.append(th);
-    });
-    const tb = table.createTBody();
-    for (const row of t.rows) {
-      const r = tb.insertRow();
-      row.forEach((v, i) => {
-        const td = r.insertCell();
-        td.textContent = v === null ? "-" : typeof v === "number" ? fmtInt(v) : v;
-        if (!text.has(i)) td.className = "num";
-      });
-    }
-    host.append(table);
+/* ---------- timeline: click to jump ---------- */
+function showSeek(target) {
+  const skipping = target !== null && target !== undefined;
+  if (run && skipping !== run.skipping) {
+    run.skipping = skipping;
+    $("gw-state").textContent = skipping ? "skipping ahead" : (run.start.ips ? "blocking on alert" : "alert only");
+    if (!skipping) particles = [];
   }
+  $("tl-target").hidden = !skipping;
+  if (skipping) $("tl-target").style.left = `${(100 * target) / run.start.duration}%`;
+}
+function phaseAt(t) {
+  const p = run.start.phases.find((q) => t >= q.t0 && t <= q.t1);
+  return p ? p.name : "no attack running";
+}
+async function seekTo(t) {
+  if (!run) return;
+  t = Math.min(Math.max(t, 0), run.start.duration);
+  showSeek(t);
+  try {
+    await post("/api/seek", { t });
+  } catch (e) {
+    $("tl-time").textContent = `Could not jump: ${e.message}`;
+  }
+}
+function initTimeline() {
+  const track = $("tl-track"), hover = $("tl-hover");
+  const timeAt = (ev) => {
+    const r = track.getBoundingClientRect();
+    return Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width)) * run.start.duration;
+  };
+  track.addEventListener("mousemove", (ev) => {
+    if (!run) return;
+    const t = timeAt(ev);
+    hover.hidden = false;
+    hover.style.left = `${(100 * t) / run.start.duration}%`;
+    const back = t < run.lastT ? "<br>earlier than now: a fresh run begins there" : "";
+    showTip(`Jump to <b>${fmt(t)} s</b><br>${phaseAt(t)}${back}`, ev);
+  });
+  track.addEventListener("mouseleave", () => { hover.hidden = true; hideTip(); });
+  track.addEventListener("click", (ev) => { if (run) seekTo(timeAt(ev)); });
+  track.addEventListener("keydown", (ev) => {
+    if (!run || (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight")) return;
+    ev.preventDefault();
+    seekTo(run.lastT + (ev.key === "ArrowRight" ? 5 : -5));
+  });
 }
 
 /* ---------- controls and boot ---------- */
@@ -555,7 +577,7 @@ async function boot() {
     }
     if (og.children.length) sel.append(og);
   }
-  renderResults(catalogue.results);
+  initTimeline();
   $("start").addEventListener("click", startRun);
   $("stop").addEventListener("click", () => post("/api/stop").catch(() => {}));
   $("speed").addEventListener("change", () => post("/api/speed", { speed: Number($("speed").value) }).catch(() => {}));
